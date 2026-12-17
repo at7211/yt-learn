@@ -338,6 +338,17 @@ def test_extension_worker_origin_post_ok(base, tmp_path):
     assert code == 200 and "Access-Control-Allow-Origin" not in h
 
 
+def test_webkit_extension_origin_allowed_and_echoed(base, tmp_path):
+    # WebKit browsers (e.g. Kalos) send webkit-extension://<uuid>, on GETs too, and need the CORS echo.
+    origin = "webkit-extension://00000000-0000-4000-8000-000000000000"
+    code, _, h = req(base + "/lessons", headers={"Origin": origin})
+    assert code == 200 and h["Access-Control-Allow-Origin"] == origin
+    code, _, h = raw_req(base, "OPTIONS", "/add", headers={"Origin": origin})
+    assert code == 204 and h["Access-Control-Allow-Origin"] == origin
+    code, _, h = req(base + "/ingest", json.dumps(GOOD).encode(), "POST", {"Origin": origin})
+    assert code == 200 and h["Access-Control-Allow-Origin"] == origin
+
+
 def test_same_origin_post_ok(base, tmp_path):
     code, _, h = req(base + "/settings", json.dumps(GOOD_SETTINGS).encode(), "POST", {"Origin": base})
     assert code == 200 and h["Access-Control-Allow-Origin"] == base

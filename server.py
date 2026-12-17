@@ -23,7 +23,8 @@
 Request hardening (every route): the Host header must name this server (127.0.0.1 / localhost /
 [::1] on our port) so DNS-rebinding pages are refused; a POST must be Content-Type: application/json
 (no CORS-"simple" form/text posts); a request carrying an Origin must come from the local UI, from a
-Chrome extension (the yt-learn worker's POSTs carry Origin: chrome-extension://<id>), or from
+Chrome extension (the yt-learn worker's POSTs carry Origin: chrome-extension://<id>; WebKit browsers
+such as Kalos send webkit-extension://<uuid> on GETs too and need it echoed for CORS), or from
 https://www.youtube.com, and that last one only for POST /ingest (the bookmarklet) and preflights.
 """
 import json
@@ -62,6 +63,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=str(self.root / "web"), **kw)
 
     YOUTUBE = "https://www.youtube.com"
+    WEBKIT_EXTENSION = "webkit-extension://"
 
     def _allowed_origins(self):
         port = self.server.server_address[1]
@@ -75,6 +77,8 @@ class Handler(SimpleHTTPRequestHandler):
     def _cors_origin(self):
         """The Origin to echo in Access-Control-Allow-Origin, or None."""
         origin = self.headers.get("Origin")
+        if origin and origin.startswith(self.WEBKIT_EXTENSION):
+            return origin  # WebKit applies CORS to the extension's fetches; Chrome does not
         if origin not in self._allowed_origins():
             return None
         if origin == self.YOUTUBE and urlsplit(self.path).path != "/ingest":
@@ -93,7 +97,7 @@ class Handler(SimpleHTTPRequestHandler):
             return True
         origin = self.headers.get("Origin")
         if origin is not None:
-            if origin.startswith("chrome-extension://"):
+            if origin.startswith(("chrome-extension://", self.WEBKIT_EXTENSION)):
                 pass  # the extension's service worker (unpacked ids vary, so no pinning)
             elif origin not in self._allowed_origins():
                 self.send_error(403, "Origin not allowed")
