@@ -26,12 +26,17 @@ Request hardening (every route): the Host header must name this server (127.0.0.
 Chrome extension (the yt-learn worker's POSTs carry Origin: chrome-extension://<id>; WebKit browsers
 such as Kalos send webkit-extension://<uuid> on GETs too and need it echoed for CORS), or from
 https://www.youtube.com, and that last one only for POST /ingest (the bookmarklet) and preflights.
+
+With --idle-exit SECONDS (how native/host.py starts it) the server stops by itself after that long without
+a request, never while a lesson or an explanation is in progress.
 """
+import argparse
 import json
 import math
 import os
 import sys
 import threading
+import time
 import uuid
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -604,6 +609,26 @@ def _join(*warnings):
 
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
+    last_request = 0.0
+
+    def process_request(self, request, client_address):
+        self.last_request = time.monotonic()
+        super().process_request(request, client_address)
+
+    def exit_when_idle(self, idle_s, poll_s=10.0):
+        """Shut down (from a watcher thread) after ``idle_s`` seconds with no request and no work."""
+        self.last_request = time.monotonic()
+
+        def watch():
+            while True:
+                time.sleep(poll_s)
+                if self.handler_class.queue.busy() or self.handler_class.explains.busy():
+                    self.last_request = time.monotonic()  # the idle time counts from the end of the work
+                elif time.monotonic() - self.last_request >= idle_s:
+                    print(f"idle for {idle_s:g}s: stopping", flush=True)
+                    self.shutdown()
+                    return
+        threading.Thread(target=watch, name="idle-exit", daemon=True).start()
 
     def server_close(self):
         self.handler_class.queue.shutdown()
@@ -628,6 +653,13 @@ def make_server(root, port=8765, transport=None, provider_factory=None) -> Threa
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="yt-learn local server")
+    ap.add_argument("--idle-exit", type=float, metavar="SECONDS", help="stop after this long without requests or work")
+    args = ap.parse_args()
     port = int(os.environ.get("PORT", "8765"))
     print(f"yt-learn server on http://127.0.0.1:{port}  (player: /index.html?v=<videoId>)", flush=True)
-    make_server(ROOT, port).serve_forever()
+    srv = make_server(ROOT, port)
+    if args.idle_exit:
+        srv.exit_when_idle(args.idle_exit)
+    srv.serve_forever()
+    srv.server_close()

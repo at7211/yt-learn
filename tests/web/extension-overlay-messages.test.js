@@ -16,10 +16,11 @@ const LESSON = { videoId: VID, cues: [], words: [], vocab: [] };
 //     registered: [content scripts already registered], tabs: what tabs.query({url}|{}) returns,
 //     request: (opts) => boolean|Promise (permissions.request), registerFails, unregisterFails,
 //     tabUrls: {tabId: url} for tabs.get, onLocalSet: (o, local) => void (runs after each storage.local.set) }
-function load(routes = {}, { toggleReply, executeScript, windows, nf = {} } = {}) {
+// native: (msg) => reply of the native host; absent = no host registered
+function load(routes = {}, { toggleReply, executeScript, windows, native, fetchError, nf = {} } = {}) {
   const calls = { fetched: [], created: [], sent: [], removed: [], sessionSets: [], bodies: {}, menus: [], menuOps: [],
     winCreated: [], winUpdated: [], tabQueries: [], tabUpdates: [], localSets: [], permOps: [], scriptOps: [],
-    menuUpdates: [], reloaded: [], order: [], titles: [] };
+    menuUpdates: [], reloaded: [], order: [], titles: [], native: [] };
   const local = JSON.parse(JSON.stringify(nf.local || {}));
   const perm = { granted: nf.perm === true };
   const registered = new Map((nf.registered || []).map((r) => [r.id, JSON.parse(JSON.stringify(r))]));
@@ -28,7 +29,12 @@ function load(routes = {}, { toggleReply, executeScript, windows, nf = {} } = {}
   const on = (name) => ({ addListener: (f) => { listeners[name] = f; } });
   const store = {};
   const chrome = {
-    runtime: { id: EXT, getManifest: () => ({ version: '1.3.1' }), onMessage: on('message'), onMessageExternal: on('external'),
+    runtime: { sendNativeMessage: async (name, msg) => {
+                 calls.native.push([name, JSON.parse(JSON.stringify(msg))]);
+                 if (!native) throw new Error('Specified native messaging host not found.');
+                 return native(msg);
+               },
+               id: EXT, getManifest: () => ({ version: '1.3.1' }), onMessage: on('message'), onMessageExternal: on('external'),
                onInstalled: on('installed'), lastError: undefined, getURL: (p) => 'chrome-extension://' + EXT + '/' + p },
     permissions: {
       onRemoved: on('permRemoved'),
@@ -111,14 +117,14 @@ function load(routes = {}, { toggleReply, executeScript, windows, nf = {} } = {}
   };
   const ctx = {
     chrome, URL, Promise, Date, JSON, Error, console: { log() {} }, setTimeout, clearTimeout,
-    AbortSignal: { timeout: () => undefined },
+    AbortSignal: { timeout: () => ({ aborted: !!fetchError }) }, // fetchError = the request timed out
     fetch: async (url, init) => {
       const path = url.replace('http://127.0.0.1:8765', '');
       const key = (init.method || 'GET') + ' ' + path;
       calls.fetched.push(key);
       if (init.body) calls.bodies[key] = JSON.parse(init.body);
       const r = routes[key];
-      if (r === undefined || r === 'down') throw new TypeError('fetch failed');
+      if (r === undefined || r === 'down') throw fetchError || new TypeError('fetch failed');
       return { status: r.status, json: async () => { if (r.json === undefined) throw new SyntaxError('not json'); return r.json; } };
     },
   };
@@ -319,10 +325,11 @@ test('menu clicks open the home page and the settings section', async () => {
   ]);
 });
 
-test('manifest asks for contextMenus and is version 1.9.1', () => {
+test('manifest asks for contextMenus and is version 1.10.0', () => {
   const m = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
   assert.ok(m.permissions.includes('contextMenus'));
-  assert.equal(m.version, '1.9.1');
+  assert.equal(m.version, '1.10.0');
+  assert.ok(m.permissions.includes('nativeMessaging') && m.key); // the key fixes the id the native host allows
   // tab.url comes from host permissions (youtube.com, udemy.com, hellointerview.com, coursera.org, the local server) and activeTab on icon click
   assert.ok(!m.permissions.includes('tabs') && m.permissions.includes('activeTab'));
 });
@@ -515,7 +522,7 @@ test('icon on a non-lecture Udemy page opens the home page (no background mode f
     const w = load({}, { toggleReply: { handled: true } });
     await w.ctx.onIconClicked({ id: 7, url });
     assert.deepEqual(w.calls.sent, [], url);
-    assert.deepEqual(w.calls.fetched, [], url);
+    assert.deepEqual(w.calls.fetched, ['GET /usage'], url); // only the is-the-server-up check
     assert.deepEqual(plain(w.calls.created), [{ url: 'http://127.0.0.1:8765/index.html', active: true }], url);
   }
 });
@@ -640,7 +647,7 @@ test('icon on a non-lecture Coursera page opens the home page (no background mod
     const w = load({}, { toggleReply: { handled: true } });
     await w.ctx.onIconClicked({ id: 7, url });
     assert.deepEqual(w.calls.sent, [], url);
-    assert.deepEqual(w.calls.fetched, [], url);
+    assert.deepEqual(w.calls.fetched, ['GET /usage'], url); // only the is-the-server-up check
     assert.deepEqual(plain(w.calls.created), [{ url: 'http://127.0.0.1:8765/index.html', active: true }], url);
   }
 });
@@ -751,13 +758,13 @@ test('icon on a non-learn HelloInterview page opens the home page', async () => 
     const w = load({}, { toggleReply: { handled: true } });
     await w.ctx.onIconClicked({ id: 7, url });
     assert.deepEqual(w.calls.sent, [], url);
-    assert.deepEqual(w.calls.fetched, [], url);
+    assert.deepEqual(w.calls.fetched, ['GET /usage'], url); // only the is-the-server-up check
     assert.deepEqual(plain(w.calls.created), [{ url: 'http://127.0.0.1:8765/index.html', active: true }], url);
   }
   // a learn page but no tab id: still no background mode
   const w = load({}, { toggleReply: { handled: true } });
   await w.ctx.onIconClicked({ url: HURL });
-  assert.deepEqual(w.calls.fetched, []);
+  assert.deepEqual(w.calls.fetched, ['GET /usage']);
   assert.deepEqual(plain(w.calls.created), [{ url: 'http://127.0.0.1:8765/index.html', active: true }]);
 });
 
@@ -1327,7 +1334,7 @@ test('icon on a Netflix watch page while on: the job fails -> its own error, the
   await w.ctx.onIconClicked({ id: 7, url: NURL });
   assert.equal(w.calls.sent.length, 1);
   assert.ok(!w.calls.titles.includes(NO_PLAYER));
-  assert.deepEqual(w.calls.titles, ['yt-learn：本機 server 沒有回應（請確認 python3 server.py 正在執行）']);
+  assert.deepEqual(w.calls.titles, ['yt-learn：本機 server 沒有回應，也無法自動啟動（請在 yt-learn 資料夾執行一次 python3 native/install.py）']);
 });
 
 test('menu 「診斷目前的 Netflix 分頁」: not a watch page -> enable page without ?tab; off -> ?tab=<id>; on -> probe + #probe', async () => {
@@ -1416,7 +1423,7 @@ test('manifest: Netflix is optional (optional_host_permissions), never static; n
   assert.deepEqual(m.optional_host_permissions, [NF]);
   assert.ok(!m.host_permissions.includes(NF));
   assert.ok(m.content_scripts.every((c) => !c.matches.includes(NF)));
-  assert.deepEqual(m.permissions, ['scripting', 'activeTab', 'storage', 'contextMenus']);
+  assert.deepEqual(m.permissions, ['scripting', 'activeTab', 'storage', 'contextMenus', 'nativeMessaging']);
   const war = m.web_accessible_resources[0];
   assert.ok(war.resources.includes('netflix-manifest.js'));
   assert.ok(war.matches.includes(NF));
@@ -1512,4 +1519,59 @@ test('phrase messages for a Netflix lesson while Netflix is off -> {disabled:tru
   const on = load({ ['GET /notes/' + NID]: { status: 200, json: { ok: true, notes: {} } } }, { nf: { local: { netflix: ON }, perm: true } });
   await settle();
   assert.deepEqual(plain((await ask(on, { type: 'ytlearn:notes', videoId: NID })).r), { status: 200, json: { ok: true, notes: {} } });
+});
+
+/* ---------- starting the server through the native host ---------- */
+
+const USAGE = 'GET /usage';
+
+test('server down: the native host starts it once for parallel calls, and each call is resent', async () => {
+  const routes = {};
+  const w = load(routes, { native: async () => {
+    routes['GET /data/lessons/' + VID + '.json'] = { status: 200, json: LESSON };
+    routes['GET /jobs/' + VID] = { status: 404, json: {} };
+    return { ok: true, started: true };
+  } });
+  const [a, b] = await Promise.all([ask(w, { type: 'ytlearn:lesson', videoId: VID }), ask(w, { type: 'ytlearn:job', videoId: VID })]);
+  assert.deepEqual(JSON.parse(JSON.stringify(a.r)), { lesson: LESSON });
+  assert.deepEqual({ ...b.r }, { missing: true });
+  assert.deepEqual(w.calls.native, [['local.ytlearn.server', { type: 'start' }]]);
+});
+
+test('server up: the native host is not asked', async () => {
+  const w = load({ ['GET /data/lessons/' + VID + '.json']: { status: 200, json: LESSON } }, { native: async () => ({ ok: true }) });
+  await ask(w, { type: 'ytlearn:lesson', videoId: VID });
+  assert.deepEqual(w.calls.native, []);
+});
+
+test('no native host -> the message says how to install it; a host error is shown', async () => {
+  const none = await ask(load({}), { type: 'ytlearn:lesson', videoId: VID });
+  assert.match(none.r.error, /native\/install\.py/);
+  const bad = await ask(load({}, { native: async () => ({ ok: false, error: 'port 8765 已被占用' }) }), { type: 'ytlearn:lesson', videoId: VID });
+  assert.match(bad.r.error, /port 8765 已被占用/);
+});
+
+test('a request timeout neither starts a server nor resends', async () => {
+  for (const name of ['TimeoutError', 'AbortError']) { // Chrome's name, WebKit's name
+    const fetchError = Object.assign(new Error('timed out'), { name });
+    const w = load({}, { fetchError, native: async () => ({ ok: true }) });
+    const { r } = await ask(w, { type: 'ytlearn:lesson', videoId: VID });
+    assert.match(r.error, /逾時/, name);
+    assert.deepEqual(w.calls.native, [], name);
+    assert.equal(w.calls.fetched.length, 1, name);
+  }
+});
+
+test('menu home and ytlearn:wake start a stopped server; the page opens afterwards', async () => {
+  const routes = {};
+  const w = load(routes, { native: async () => { routes[USAGE] = { status: 200, json: {} }; return { ok: true, started: true }; } });
+  w.listeners.menuClicked({ menuItemId: 'ytlearn-home' });
+  assert.deepEqual(w.calls.created, []);
+  while (!w.calls.created.length) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(w.calls.native.length, 1);
+  routes[USAGE] = 'down';
+  const { r, ret } = await ask(w, { type: 'ytlearn:wake' });
+  assert.equal(ret, true);
+  assert.deepEqual({ ...r }, { ok: true });
+  assert.equal(w.calls.native.length, 2);
 });

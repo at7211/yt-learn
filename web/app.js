@@ -401,7 +401,7 @@ const STATE_TEXT = {
 };
 const STEP_NAMES = ['擷取字幕', '產生課程', '完成'];
 const BAD_RESPONSE = '本機 server 回應異常';
-const UNREACHABLE = '無法連線到本機 server，請確認 python3 server.py 正在執行';
+const UNREACHABLE = '無法連線到本機 server，請過幾秒再試，或從擴充功能圖示的右鍵選單重新打開首頁';
 const stepOf = (state) => ({ queued: 0, capturing: 0, captured: 1, building: 1, done: 2 })[state];
 
 // One card at a time. `gen` invalidates timers/handshakes of a replaced card.

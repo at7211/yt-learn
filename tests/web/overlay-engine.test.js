@@ -656,3 +656,17 @@ test('overlay source: phrase.js imported, explain messages, no HTML sinks', () =
   assert.ok(!/\.(innerHTML|outerHTML|insertAdjacentHTML)\b|document\.write\(/.test(SRC), 'only the header comment names the sinks');
   assert.ok(SRC.includes('elementFromPoint'), 'hit testing through the shadow root');
 });
+
+test('engine: a job that was seen and then goes missing (server died and was restarted) ends the wait after 3 polls', async () => {
+  const b = await boot(NURL, { replies: { 'ytlearn:lesson': { missing: true }, 'ytlearn:build': { ok: true, inProgress: true }, 'ytlearn:job': { missing: true } } });
+  const polls = () => b.sentMsgs.filter((m) => m.type === 'ytlearn:job').length;
+  await b.toggle();
+  await flush();
+  for (let i = 0; i < 5; i++) await b.tick(2000);
+  assert.equal(polls(), 5, 'never seen yet: /add may still be on its way, keep polling');
+  b.setReply('ytlearn:job', { job: { videoId: 'netflix.81234567', state: 'building', attempt: 1, message: '' } });
+  await b.tick(2000);
+  b.setReply('ytlearn:job', { missing: true });
+  for (let i = 0; i < 6; i++) await b.tick(2000);
+  assert.equal(polls(), 9, 'three missing replies, then no more polls');
+});

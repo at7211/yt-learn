@@ -1,13 +1,15 @@
 {
   "manifest_version": 3,
   "name": "yt-learn 擷取",
-  "version": "1.9.1",
+  "version": "1.10.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmAZhsq6RwyEnJM8fhetjulEvI+deh20eYZo2o27An90ZLpvg4EVSc7YZ4ADy8+N2HncVE0hPCYMdDvkcAyQRyWByp/UMektLc/Qc1NIf1LbZNIxKQaMcaDG5lEpEnQwgxoBvig+JCt3I3+N+4j0nsXxs6BWsMGfVVvRUL2y0EYSINyoJBhB4VQ98VxCW4yAU0XFj92tp29Nu7sV++Gzj0mVJQoJaQhNlcJdXjTSu6I3YVuLcoHmoKbuRulrdrKjyUDQF7+l6SRfKREgCY4KKdMom2sZrTPDtld6enY0LSwonhwCGKfgQ6OTntXwdVknnkPjv66pt+9siKW4RNhBoTQIDAQAB",
   "minimum_chrome_version": "120",
   "permissions": [
     "scripting",
     "activeTab",
     "storage",
-    "contextMenus"
+    "contextMenus",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",

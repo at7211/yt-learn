@@ -4,7 +4,9 @@ const SERVER = 'http://127.0.0.1:8765';
 const NAV_TIMEOUT_MS = 15000;
 const CAPTURE_TIMEOUT_MS = 25000;
 const FETCH_TIMEOUT_MS = 5000;
-const SERVER_DOWN = '本機 server 沒有回應（請確認 python3 server.py 正在執行）';
+const SERVER_DOWN = '本機 server 沒有回應，也無法自動啟動（請在 yt-learn 資料夾執行一次 python3 native/install.py）';
+const NATIVE_HOST = 'local.ytlearn.server'; // native/install.py registers it; native/host.py starts the server
+const WAKE_TIMEOUT_MS = 15000;
 const BUSY = '已有一支影片在處理中';
 const SWITCHED = '換課了，請回到原講座再試';
 const TAB_CLOSED = '擷取用的分頁已被關閉';
@@ -72,7 +74,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   }
   const m = MENU.find((x) => x.id === info.menuItemId);
   if (!m) return;
-  chrome.tabs.create({ url: m.url, active: true }).catch((e) => log('menu:open-failed', errMsg(e)));
+  openLocal(m.url).catch((e) => log('menu:open-failed', errMsg(e)));
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -82,6 +84,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     log('bridge:ping', sender.tab && sender.tab.id);
     sendResponse({ type: 'ytlearn:ack', version: chrome.runtime.getManifest().version });
     return false;
+  }
+  if (msg.type === 'ytlearn:wake') { // bridge.js: a local page is being looked at, keep the server up
+    api('/usage').then(() => sendResponse({ ok: true }), (e) => sendResponse({ ok: false, error: errMsg(e) }));
+    return true;
   }
   if (msg.type === 'ytlearn:capture') {
     const tabId = sender.tab && sender.tab.id;
@@ -236,7 +242,7 @@ async function onIconClicked(tab) {
   if (site === 'netflix' && typeof tab.id === 'number') return onNetflixIcon(tab);
   if (site === 'netflix' || url.startsWith(NF_HOST)) {
     // Netflix has no background mode: only a watch page in a real tab. Other Netflix pages → home.
-    await chrome.tabs.create({ url: SERVER + '/index.html', active: true });
+    await openLocal(SERVER + '/index.html');
     return;
   }
   // Frozen at click time: the job, the capture and the ingest must all be about this lesson.
@@ -246,7 +252,7 @@ async function onIconClicked(tab) {
   const pageOnly = ['udemy', 'hellointerview', 'coursera'];
   const source = ytLearnLessonSource(videoId);
   if (!videoId || (pageOnly.includes(source) && (site !== source || typeof tab.id !== 'number'))) {
-    await chrome.tabs.create({ url: SERVER + '/index.html', active: true });
+    await openLocal(SERVER + '/index.html');
     return;
   }
   const requested = { id: videoId, url: site ? url : ytLearnCanonicalUrl(videoId), site: site || 'youtube' };
@@ -1013,18 +1019,64 @@ function onEnablePageMessage(msg, sender, sendResponse) {
 
 /* ---------- server ---------- */
 
+let waking = null; // one start request at a time: calls that fail together share it
+
+// The server is not resident: when nothing answers, the native host starts it (native/host.py).
+function wakeServer() {
+  if (!waking) waking = startServer().finally(() => { waking = null; });
+  return waking;
+}
+
+async function startServer() {
+  let timer;
+  let reply;
+  try {
+    reply = await Promise.race([
+      chrome.runtime.sendNativeMessage(NATIVE_HOST, { type: 'start' }),
+      new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('timeout')), WAKE_TIMEOUT_MS); }),
+    ]);
+  } catch (e) {
+    log('wake:no-host', errMsg(e));
+    throw new Error(SERVER_DOWN);
+  } finally {
+    clearTimeout(timer);
+  }
+  log('wake', JSON.stringify(reply));
+  if (!reply || !reply.ok) throw new Error('本機 server 沒有回應：' + ((reply && reply.error) || '啟動失敗'));
+}
+
+// Opens a page of the local server, starting the server first if needed.
+async function openLocal(url) {
+  try { await api('/usage'); } catch (e) { log('open-local:server-down', errMsg(e)); }
+  return chrome.tabs.create({ url, active: true });
+}
+
 async function api(path, { method = 'GET', body } = {}) {
-  const init = { method, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) };
+  const init = { method };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
+  let signal;
+  const send = () => {
+    signal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+    return fetch(SERVER + path, { ...init, signal });
+  };
   let res;
   try {
-    res = await fetch(SERVER + path, init);
+    res = await send();
   } catch (e) {
     log('api:unreachable', method, path, errMsg(e));
-    throw new Error(SERVER_DOWN);
+    // A timeout means a server took the request: starting one would not help, and resending could repeat a POST.
+    // (Checked on the signal: WebKit names the error AbortError, Chrome TimeoutError.)
+    if (signal.aborted) throw new Error('本機 server 回應逾時，請再試一次');
+    await wakeServer();
+    try {
+      res = await send();
+    } catch (e2) {
+      log('api:unreachable-after-wake', method, path, errMsg(e2));
+      throw new Error('本機 server 沒有回應，請看 data/server.log');
+    }
   }
   let json = null;
   try { json = await res.json(); } catch (e) { log('api:non-json', method, path, res.status); }
