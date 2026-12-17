@@ -138,6 +138,7 @@ python3 -m pipeline.build <videoId> --model claude-opus-5-5 --effort high   # �
 
 ```
 extension/   Chrome MV3 擴充：在 YouTube、Udemy、Netflix（選擇性開啟）、HelloInterview 與 Coursera 分頁擷取字幕送到本機 server，並把課程疊在播放器上
+phone/       手機版播放器：唯讀 server（只有課程，沒有設定與 key）、頁面、安裝程式
 native/      擴充功能用來啟動 server 的 native messaging host 與安裝程式
 server.py    標準庫 HTTP server：靜態網頁、/ingest、/add、/jobs、/settings、/keys、/usage、產課佇列
 pipeline/    words（字詞正規化）→ chunk → segment（切句翻譯，漏的段落補問）→ review（連同前後文檢查翻譯、補漏）→ vocab（挑字）→ intro（前情提要）→ build
@@ -152,6 +153,15 @@ docs/        設計與計畫（superpowers/plans）、參考版面觀察、截�
 uv run --with pytest pytest -q                   # pipeline + server
 node --test tests/web/                           # 播放器與擴充功能的純函式
 ```
+
+## 在 iPhone／iPad 上看
+
+```bash
+python3 phone/install.py               # 常駐手機版 server，並用 tailscale serve 開給自己的裝置
+python3 phone/install.py --uninstall   # 移除
+```
+
+Mac 與手機、平板都登入同一個 Tailscale 帳號，用 Safari 打開安裝程式印出的網址，再「分享 → 加入主畫面」。iPhone 直放時字幕與單字在影片下方，橫放時字幕疊在影片上；iPad 橫放時單字／逐字稿在右側，另有全螢幕按鈕（字幕疊在影片上）。課程清單切回 App 時會自動更新，也可按右上角重新整理。點英文單字會暫停並可開劍橋字典。只列出已產好的 YouTube 課程，新課仍在 Mac 上產；看課時 Mac 要開著。手機端是獨立的唯讀 server（`phone/server.py`），連不到設定、API key 與產課功能。
 
 ## 已知限制
 
