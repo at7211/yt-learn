@@ -319,10 +319,10 @@ test('menu clicks open the home page and the settings section', async () => {
   ]);
 });
 
-test('manifest asks for contextMenus and is version 1.9.0', () => {
+test('manifest asks for contextMenus and is version 1.9.1', () => {
   const m = JSON.parse(readFileSync(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
   assert.ok(m.permissions.includes('contextMenus'));
-  assert.equal(m.version, '1.9.0');
+  assert.equal(m.version, '1.9.1');
   // tab.url comes from host permissions (youtube.com, udemy.com, hellointerview.com, coursera.org, the local server) and activeTab on icon click
   assert.ok(!m.permissions.includes('tabs') && m.permissions.includes('activeTab'));
 });
@@ -592,6 +592,9 @@ test('ytlearn:lesson / ytlearn:job accept udemy ids', async () => {
 test('siteOfUrl', () => {
   const w = load();
   assert.equal(w.ctx.siteOfUrl('https://www.youtube.com/watch?v=' + VID), 'youtube');
+  for (const live of ['', '/', '?si=abc', '#x']) assert.equal(w.ctx.siteOfUrl('https://www.youtube.com/live/' + VID + live), 'youtube', live);
+  for (const u of ['https://www.youtube.com/live/', 'https://www.youtube.com/live/short', 'https://www.youtube.com/live/' + VID + '/extra',
+    'https://www.youtube.com/live/' + VID + 'X', 'https://m.youtube.com/live/' + VID, 'http://www.youtube.com/live/' + VID]) assert.equal(w.ctx.siteOfUrl(u), null, u);
   assert.equal(w.ctx.siteOfUrl(LURL), 'udemy');
   assert.equal(w.ctx.siteOfUrl(CRURL), 'coursera');
   for (const u of ['https://www.youtube.com/shorts/' + VID, 'https://www.udemy.com/course/x/', 'http://www.udemy.com/course/x/learn/lecture/1',

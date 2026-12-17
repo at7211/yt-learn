@@ -18,9 +18,15 @@ test('watchVideoId: watch pages only, flexy attribute must agree', () => {
   assert.equal(watchVideoId(W(A), ''), A);
   assert.equal(watchVideoId(W(A), null), A);
   assert.equal(watchVideoId(W(A), B), null, 'URL and ytd-watch-flexy disagree mid-navigation');
+  const L = 'https://www.youtube.com/live/' + A;
+  for (const live of [L, L + '/', L + '?si=abc&t=10', L + '#x']) assert.equal(watchVideoId(live), A, live);
+  assert.equal(watchVideoId(L, A), A);
+  assert.equal(watchVideoId(L, B), null, 'live URL and ytd-watch-flexy disagree mid-navigation');
+  assert.equal(watchVideoId(L + '?v=' + B), A, 'the path names the video on a live URL');
   for (const bad of ['https://www.youtube.com/', 'https://www.youtube.com/shorts/' + A, 'https://www.youtube.com/embed/' + A,
     'https://m.youtube.com/watch?v=' + A, 'http://www.youtube.com/watch?v=' + A, 'https://www.youtube.com/watch?v=short',
-    'https://www.youtube.com/watch', 'not a url', '', undefined]) {
+    'https://www.youtube.com/watch', 'https://www.youtube.com/live/', 'https://www.youtube.com/live/short',
+    'https://www.youtube.com/live/' + A + '/extra', 'https://m.youtube.com/live/' + A, 'http://www.youtube.com/live/' + A, 'not a url', '', undefined]) {
     assert.equal(watchVideoId(bad), null, String(bad));
   }
 });

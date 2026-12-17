@@ -1,4 +1,4 @@
-/* yt-learn capture. Paste into the DevTools console of a youtube.com/watch tab (no // comments: also usable as a javascript: bookmark body). */
+/* yt-learn capture. Paste into the DevTools console of a youtube.com/watch (or /live/<id>) tab (no // comments: also usable as a javascript: bookmark body). */
 (async () => {
   const SERVER = 'http://127.0.0.1:8765';
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -35,7 +35,9 @@
     /* (1) video id + caption tracks; the player's own response survives in-page navigation, the global does not */
     const pr = document.getElementById('movie_player')?.getPlayerResponse?.() || window.ytInitialPlayerResponse;
     const videoId = pr?.videoDetails?.videoId;
-    if (videoId && videoId !== new URL(location.href).searchParams.get('v')) {
+    const pageUrl = new URL(location.href);
+    const liveId = /^\/live\/([A-Za-z0-9_-]{11})\/?$/.exec(pageUrl.pathname);
+    if (videoId && videoId !== (liveId ? liveId[1] : pageUrl.searchParams.get('v'))) {
       console.warn('[yt-learn] 播放器資料與網址不一致，請重新整理頁面再執行');
       return;
     }

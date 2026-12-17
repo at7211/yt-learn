@@ -2,6 +2,8 @@
 // is plain data in, plain data out, so it runs under node --test (tests/web/overlay-state.test.js).
 
 const ID_RE = /^[A-Za-z0-9_-]{11}$/;
+// Same rule as extension/background.js siteOfUrl and extension/capture.js pageVideoId.
+const YT_LIVE_PATH_RE = /^\/live\/([A-Za-z0-9_-]{11})\/?$/;
 // Same rule as extension/ytid.js ytLearnParseUdemyUrl and pipeline/ids.py parse_udemy_url (tests/fixtures/lesson_ids.json).
 const UDEMY_URL_RE = /^https:\/\/www\.udemy\.com\/course\/([A-Za-z0-9_-]+)\/learn\/lecture\/([0-9]{1,12})\/?(?:[?#]\S*)?$/;
 // Same rule as extension/ytid.js ytLearnParseNetflixUrl and pipeline/ids.py parse_netflix_url.
@@ -14,7 +16,7 @@ const COURSERA_URL_RE = /^https:\/\/www\.coursera\.org\/learn\/([A-Za-z0-9_-]{1,
 
 /* ---------- route ---------- */
 
-// The lesson id of the page, or null: a www.youtube.com watch page -> its 11-char video id, a
+// The lesson id of the page, or null: a www.youtube.com watch page (/watch?v=<id> or /live/<id>) -> its 11-char video id, a
 // www.udemy.com lecture page -> 'udemy.<lectureId>', a www.netflix.com/watch/<digits> page ->
 // 'netflix.<movieId>', a www.hellointerview.com/learn/<path> page -> 'hello.<path, / -> .>' (path <= 120
 // chars), a www.coursera.org lecture page -> 'coursera.<slug>.<itemId>'. `flexyId` (YouTube only) is
@@ -33,8 +35,11 @@ export function lessonIdFromUrl(href, flexyId) {
   if (c) return 'coursera.' + c[1] + '.' + c[2];
   let u;
   try { u = new URL(href); } catch (e) { return null; }
-  if (u.protocol !== 'https:' || u.hostname !== 'www.youtube.com' || u.pathname !== '/watch') return null;
-  const id = u.searchParams.get('v');
+  if (u.protocol !== 'https:' || u.hostname !== 'www.youtube.com') return null;
+  // /live/<id> is the watch page of a live stream or its archive (same player, same ytd-watch-flexy).
+  const live = YT_LIVE_PATH_RE.exec(u.pathname);
+  if (!live && u.pathname !== '/watch') return null;
+  const id = live ? live[1] : u.searchParams.get('v');
   if (!id || !ID_RE.test(id)) return null;
   if (flexyId && flexyId !== id) return null;
   return id;

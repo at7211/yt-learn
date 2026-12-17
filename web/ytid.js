@@ -14,7 +14,7 @@ export function parseVideoId(s) {
   const parts = u.pathname.split('/').filter(Boolean);
   if (host === 'youtube.com' || host === 'www.youtube.com' || host === 'm.youtube.com') {
     if (u.pathname === '/watch') return ok(u.searchParams.get('v'));
-    if (host !== 'm.youtube.com' && parts.length === 2 && (parts[0] === 'shorts' || parts[0] === 'embed')) return ok(parts[1]);
+    if (host !== 'm.youtube.com' && parts.length === 2 && (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live')) return ok(parts[1]);
   } else if (host === 'youtu.be' && parts.length === 1) {
     return ok(parts[0]);
   }
