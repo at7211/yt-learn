@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<!-- no viewport-fit=cover: YouTube's embed pads itself for the notch again and shifts the picture -->
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>yt-learn</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<main id="home" hidden>
+  <header><h1>課程</h1><button id="refresh" aria-label="重新整理">↻</button></header>
+  <p id="home-note" class="note">載入中…</p>
+  <ul id="lessons"></ul>
+</main>
+
+<main id="player" hidden>
+  <div id="main">
+  <div id="stage">
+    <div id="video"><div id="yt"></div></div>
+    <a id="back" href="/" aria-label="回課程列表">‹</a>
+    <div id="now">
+      <p id="en" lang="en"></p>
+      <p id="zh"></p>
+    </div>
+  </div>
+  <p id="problem" class="note" hidden></p>
+  <div id="controls">
+    <button id="prev" aria-label="上一句">⏮︎</button>
+    <button id="replay" aria-label="重播本句">↺</button>
+    <button id="play" class="main" aria-label="播放">▶︎</button>
+    <button id="next" aria-label="下一句">⏭︎</button>
+    <button id="toggle-zh" aria-pressed="true" aria-label="顯示中文">中</button>
+    <button id="full" aria-label="全螢幕" hidden>⛶</button>
+  </div>
+  </div>
+  <div id="side">
+  <div id="tabs" role="tablist">
+    <button role="tab" id="tab-vocab" aria-controls="vocab" aria-selected="true">單字</button>
+    <button role="tab" id="tab-lines" aria-controls="lines" aria-selected="false">逐字稿</button>
+  </div>
+  <ol id="vocab" role="tabpanel" aria-labelledby="tab-vocab"></ol>
+  <ol id="lines" role="tabpanel" aria-labelledby="tab-lines" hidden></ol>
+  </div>
+  <div id="sheet" role="dialog" aria-label="查單字" hidden>
+    <div><b id="sheet-word"></b><span id="sheet-zh"></span></div>
+    <a id="sheet-dict" target="_blank" rel="noopener">劍橋字典 ↗</a>
+    <button id="sheet-go">繼續播放</button>
+  </div>
+</main>
+</body>
+</html>
