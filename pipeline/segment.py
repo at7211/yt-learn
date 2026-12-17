@@ -1,6 +1,7 @@
 """Sentence segmentation + translation of word chunks, with deterministic fallbacks."""
 from __future__ import annotations
 
+import re
 import sys
 
 from pipeline.llm import ProviderError, ProviderFatal
@@ -42,6 +43,11 @@ SEGMENT_REF_ADDENDUM = """
 6. 以「@」開頭的行（例如 @01:23.4，分:秒.十分之一秒）是時間標記，表示下面那幾個英文單字從這個時間開始；時間標記不是單字、沒有索引。
 7. 最後「官方繁中字幕（參考）：」區塊是這部影片的官方繁體中文字幕，每行格式為「開始時間–結束時間 字幕文字」，只供翻譯用詞參考。參考行不屬於索引範圍，不可以當成單字計算，也不可以出現在 tokens 裡。
 8. 英文語意優先：用時間標記找出時間重疊的參考句，語意相符就沿用它的用詞與譯名；不符（例如時間對不上、內容不同）就依英文自己翻。不得把英文沒說的內容寫進 zh。"""
+
+SEGMENT_RETRIES = 2  # extra rounds for the word ranges an answer left out
+MAX_GAPS = 4  # more gaps than this are asked again as one range
+GLUE_WORDS = 2  # a gap this short joins its neighbour instead of becoming a cue of its own
+RETRY_NOTE = "\n\n（第 {n} 次補問：先前的回答沒有涵蓋這段。請從索引 {a} 一路切到 {b}，不要提早結束。）"
 
 REF_HEADING = "官方繁中字幕（參考）："
 
@@ -134,38 +140,103 @@ def _warn(a: int, b: int, why: str) -> None:
     print(f"warning: segmentation of words {a}..{b} fell back to rule cues ({why})", file=sys.stderr)
 
 
-def make_cues(words: list[dict], chunk: tuple[int, int], provider,
-              stats: dict | None = None, *, ref: dict | None = None) -> list[dict]:
-    """Segment one chunk; on whole-chunk fallback, increments ``stats["fallback_chunks"]``.
+_EDGE = re.compile(r"^[\W_]+|[\W_]+$")
 
-    ``ref`` (raw["ref"], optional) adds time markers + reference lines to the user prompt and
-    SEGMENT_REF_ADDENDUM to the system prompt; with ref=None the call is unchanged."""
-    a, b = chunk
 
-    def fell_back():
-        if stats is not None:
-            stats["fallback_chunks"] = stats.get("fallback_chunks", 0) + 1
+def _about_these_words(tokens: list[str], words: list[dict], a: int, b: int) -> bool:
+    """At least half of words a..b are in ``tokens`` at their own position: guards against an answer
+    whose indices slipped. With a wrong token count (raw words are shown then) being present is enough."""
+    seen = [_EDGE.sub("", t).lower() for t in tokens]
+    want = [_EDGE.sub("", words[i]["w"]).lower() for i in range(a, b + 1)]
+    hits = sum(x == y for x, y in zip(seen, want)) if len(seen) == len(want) else sum(y in seen for y in want)
+    return 2 * hits >= len(want)
 
-    user = segment_user_prompt(words, a, b, ref=ref)
-    system = SEGMENT_SYSTEM if ref is None else SEGMENT_SYSTEM + SEGMENT_REF_ADDENDUM
-    try:
-        resp = provider.complete_json(system, user, SEGMENT_SCHEMA)
-    except ProviderFatal:
-        raise  # bad key / quota / retries exhausted: stop the build, do not degrade
-    except ProviderError as e:
-        _warn(a, b, str(e))
-        fell_back()
-        return rule_cues(words, a, b)
-    cues = validate_cues(resp, a, b)
-    if cues is None:
-        _warn(a, b, "invalid LLM response")
-        fell_back()
-        return rule_cues(words, a, b)
+
+def salvage_cues(resp: dict, words: list[dict], a: int, b: int) -> list[dict]:
+    """The usable cues of an answer that validate_cues rejected (it stopped early, skipped a word, ...):
+    sorted, inside a..b, not overlapping; gaps may remain. A cue running into the previous one is dropped."""
+    raw = resp.get("cues") if isinstance(resp, dict) else None
+    found = []
+    for c in raw if isinstance(raw, list) else []:
+        one = validate_cues({"cues": [c]}, c.get("a"), c.get("b")) if isinstance(c, dict) and _is_int(c.get("a")) \
+            and _is_int(c.get("b")) else None
+        if one and a <= c["a"] and c["b"] <= b and _about_these_words(c["tokens"], words, c["a"], c["b"]):
+            found += _fix_tokens(one, words)
+    found.sort(key=lambda c: c["a"])
+    out = []
+    for c in found:
+        if not out or c["a"] > out[-1]["b"]:
+            out.append(c)
+    return out
+
+
+def _fix_tokens(cues: list[dict], words: list[dict]) -> list[dict]:
     for c in cues:
         if len(c["tokens"]) != c["b"] - c["a"] + 1 or any(
                 not t.strip() or len(t.split()) != 1 for t in c["tokens"]):
             c["tokens"] = [words[i]["w"] for i in range(c["a"], c["b"] + 1)]
     return cues
+
+
+def _close_small_gaps(cues: list[dict], words: list[dict], a: int, b: int) -> list[tuple[int, int]]:
+    """Give gaps of up to GLUE_WORDS words (a skipped "and") to the cue after them, or before them at
+    the end of the range; return the larger gaps."""
+    holes, expect = [], a
+    for c in cues:
+        gap = c["a"] - expect
+        if 0 < gap <= GLUE_WORDS:
+            c["tokens"] = [words[i]["w"] for i in range(expect, c["a"])] + c["tokens"]
+            c["a"] = expect
+        elif gap > 0:
+            holes.append((expect, c["a"] - 1))
+        expect = c["b"] + 1
+    if cues and 0 < b + 1 - expect <= GLUE_WORDS:
+        cues[-1]["tokens"] = cues[-1]["tokens"] + [words[i]["w"] for i in range(expect, b + 1)]
+        cues[-1]["b"] = b
+    elif expect <= b:
+        holes.append((expect, b))
+    return holes
+
+
+def make_cues(words: list[dict], chunk: tuple[int, int], provider,
+              stats: dict | None = None, *, ref: dict | None = None) -> list[dict]:
+    """Segment one chunk. An incomplete answer keeps its usable cues and only the missing word ranges
+    are asked again (SEGMENT_RETRIES rounds); what is still missing becomes rule cues with a blank zh,
+    which the translation check (pipeline/review.py) fills. ``stats["fallback_chunks"]`` counts chunks
+    where nothing at all was usable.
+
+    ``ref`` (raw["ref"], optional) adds time markers + reference lines to the user prompt and
+    SEGMENT_REF_ADDENDUM to the system prompt; with ref=None the call is unchanged."""
+    a, b = chunk
+    system = SEGMENT_SYSTEM if ref is None else SEGMENT_SYSTEM + SEGMENT_REF_ADDENDUM
+    cues, holes, error = [], [(a, b)], None
+    for attempt in range(SEGMENT_RETRIES + 1):
+        if len(holes) > MAX_GAPS:
+            holes = [(holes[0][0], holes[-1][1])]
+            cues = [c for c in cues if c["b"] < holes[0][0] or c["a"] > holes[0][1]]
+        for x, y in holes:
+            user = segment_user_prompt(words, x, y, ref=ref)
+            if attempt:  # also a different cache key: the bad answer is cached under the plain prompt
+                user += RETRY_NOTE.format(n=attempt, a=x, b=y)
+            try:
+                resp = provider.complete_json(system, user, SEGMENT_SCHEMA)
+            except ProviderFatal:
+                raise  # bad key / quota / retries exhausted: stop the build, do not degrade
+            except ProviderError as e:
+                error = str(e)
+                continue
+            good = validate_cues(resp, x, y)
+            cues += salvage_cues(resp, words, x, y) if good is None else _fix_tokens(good, words)
+        cues.sort(key=lambda c: c["a"])
+        holes = _close_small_gaps(cues, words, a, b)
+        if error or not holes:  # after an error (already retried by the provider) no further round
+            break
+    if not cues and stats is not None:
+        stats["fallback_chunks"] = stats.get("fallback_chunks", 0) + 1
+    for x, y in holes:
+        _warn(x, y, error or "invalid LLM response")
+        cues += rule_cues(words, x, y)
+    return sorted(cues, key=lambda c: c["a"])
 
 
 def finalize_cues(cues: list[dict], words: list[dict]) -> list[dict]:

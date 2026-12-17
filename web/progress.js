@@ -1,7 +1,8 @@
 // Pure helper for the job card's progress bar. Units come from pipeline/build.py:
-// one per segmentation chunk, VOCAB_UNITS (2) for the vocabulary call, INTRO_UNITS (1) for the intro card.
+// one per segmentation chunk, REVIEW_UNITS (2) for the translation check, VOCAB_UNITS (2) for the vocabulary call, INTRO_UNITS (1) for the intro card.
 import { fmtUsd } from './settings.js';
 
+const REVIEW_UNITS = 2;
 const VOCAB_UNITS = 2;
 const INTRO_UNITS = 1;
 
@@ -24,9 +25,10 @@ export function barState(job, elapsedSec, lastPct = 0) {
       const p = job.progress;
       if (!p || typeof p.phase !== 'string') return { mode: 'indet', pct: 0, label: '準備中…' };
       const pct = pctOf(p);
-      const chunks = Math.max(0, (p.total | 0) - VOCAB_UNITS - INTRO_UNITS);
+      const chunks = Math.max(0, (p.total | 0) - REVIEW_UNITS - VOCAB_UNITS - INTRO_UNITS);
       let label;
       if (p.phase === 'segment') label = '切句 ' + p.done + '/' + chunks;
+      else if (p.phase === 'review') label = '檢查翻譯';
       else if (p.phase === 'vocab') label = '挑選單字';
       else if (p.phase === 'intro') label = '前情提要';
       else if (p.phase === 'finish') label = '收尾';

@@ -17,6 +17,7 @@ from pipeline.intro import make_intro
 from pipeline.llm import (CODEX_EFFORT, EFFORTS, AnthropicApiProvider, ClaudeCliProvider, CodexCliProvider,
                           OpenAiApiProvider, ProviderFatal)
 from pipeline.ids import LESSON_ID_RE
+from pipeline.review import review_cues
 from pipeline.schema import validate_lesson, validate_raw
 from pipeline.segment import finalize_cues, make_cues
 from pipeline.settings import PROVIDER_ALIASES
@@ -26,8 +27,9 @@ from pipeline.words import normalize_words
 DEFAULT_MODEL = "claude-sonnet-5-5"
 
 
-# Progress is reported in weighted work units: one per segmentation chunk, VOCAB_UNITS for the
-# vocabulary call, INTRO_UNITS for the intro card. web/progress.js derives the chunk count from these.
+# Progress is reported in weighted work units: one per segmentation chunk, REVIEW_UNITS for the
+# translation check, VOCAB_UNITS for the vocabulary call, INTRO_UNITS for the intro card. web/progress.js derives the chunk count from these.
+REVIEW_UNITS = 2
 VOCAB_UNITS = 2
 INTRO_UNITS = 1
 
@@ -37,10 +39,11 @@ def build_lesson(raw: dict, provider, limit_seconds: float | None = None,
                  progress=None, workers: int | None = None, effort: str = "default",
                  provider_name: str = "claude-cli", model_id: str | None = None) -> tuple[dict, dict]:
     """Return ``(lesson, stats)``; stats has chunks, fallback_chunks, vocab_failed, intro_failed,
+    review_fixes, review_failed, untranslated (cues left without Chinese),
     usage (the provider's token totals) and costUsd (``None`` when ``model_id`` has no price).
 
-    ``progress(phase, done, total)`` is called after each chunk ("segment"), when the vocabulary
-    call starts ("vocab"), when the intro call starts ("intro") and at the end ("finish").
+    ``progress(phase, done, total)`` is called after each chunk ("segment"), when the
+    translation check starts ("review"), when the vocabulary call starts ("vocab"), when the intro call starts ("intro") and at the end ("finish").
 
     Chunks are independent, so ``workers`` of them are segmented at once (default
     ``$YTLEARN_WORKERS`` or 4); cues come back in chunk order regardless of completion order.
@@ -58,9 +61,10 @@ def build_lesson(raw: dict, provider, limit_seconds: float | None = None,
         words = [w for w in words if w["t"] < limit_seconds]
     if not words:
         raise ValueError("no words to build (empty after time limit)")
-    stats = {"chunks": 0, "fallback_chunks": 0, "vocab_failed": 0, "intro_failed": 0}
+    stats = {"chunks": 0, "fallback_chunks": 0, "vocab_failed": 0, "intro_failed": 0,
+             "review_fixes": 0, "review_failed": 0, "untranslated": 0}
     chunks = list(chunk_words(words))
-    total = len(chunks) + VOCAB_UNITS + INTRO_UNITS
+    total = len(chunks) + REVIEW_UNITS + VOCAB_UNITS + INTRO_UNITS
     report = progress or (lambda phase, done, total: None)
     if workers is None:
         workers = _workers_from_env()
@@ -102,9 +106,12 @@ def build_lesson(raw: dict, provider, limit_seconds: float | None = None,
         stats["fallback_chunks"] += fell_back
         cues += chunk_cues
     cues = finalize_cues(cues, words)
-    report("vocab", len(chunks), total)
+    if stats["fallback_chunks"] < stats["chunks"]:  # every chunk failed: the provider is down, do not ask more
+        report("review", len(chunks), total)
+        cues = review_cues(cues, provider, stats, workers=workers)
+    report("vocab", len(chunks) + REVIEW_UNITS, total)
     vocab = pick_vocab(cues, words, provider, stats=stats)
-    report("intro", len(chunks) + VOCAB_UNITS, total)
+    report("intro", len(chunks) + REVIEW_UNITS + VOCAB_UNITS, total)
     intro = make_intro({"title": raw["title"], "channel": raw["channel"], "duration": duration}, cues, provider, stats)
     report("finish", total, total)
     usage = dict(getattr(provider, "usage", None) or cost.zero_usage())
@@ -316,6 +323,8 @@ def main(argv=None, data_dir: Path | str = "data", provider_factory=default_prov
     u, c = stats["usage"], stats["costUsd"]
     print(f"cues={len(lesson['cues'])} vocab={len(lesson['vocab'])} "
           f"fallback_chunks={stats['fallback_chunks']}/{stats['chunks']} "
+          f"review_fixes={stats['review_fixes']} review_failed={stats['review_failed']} "
+          f"untranslated={stats['untranslated']} "
           f"vocab_status={'skipped' if stats['vocab_failed'] else 'ok'} "
           f"intro={'failed' if stats['intro_failed'] else 'ok'} "
           f"llm_calls={getattr(provider, 'calls', 0)} cache_hits={getattr(provider, 'cache_hits', 0)} "

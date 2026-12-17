@@ -53,12 +53,87 @@ def test_tokens_with_whitespace_fall_back_to_raw():
     assert out[1]["tokens"] == ["w3", "w4", "w5"] and out[1]["zh"] == "空"
 
 
-def test_overlapping_cues_reject_batch_to_rule_cues(capsys):
-    words = mk(6)
-    prov = FakeProvider([{"cues": [cue(0, 3), cue(3, 5)]}])
-    out = make_cues(words, (0, 5), prov)
-    assert out == rule_cues(words, 0, 5)
-    assert "rule" in capsys.readouterr().err.lower()
+def spans(cues):
+    return [(c["a"], c["b"], c["zh"]) for c in cues]
+
+
+def test_overlapping_cue_is_dropped_and_its_words_asked_again():
+    prov = FakeProvider([{"cues": [cue(0, 5, zh="一"), cue(4, 11, zh="二")]}, {"cues": [cue(6, 11, zh="三")]}])
+    assert spans(make_cues(mk(12), (0, 11), prov)) == [(0, 5, "一"), (6, 11, "三")]
+
+
+def test_salvage_drops_a_cue_whose_tokens_are_shifted_by_a_word_or_two():
+    words = mk(30)
+    shifted = cue(10, 19, tokens=[f"w{i}" for i in range(8, 18)])  # half the words match, none in place
+    prov = FakeProvider([{"cues": [cue(0, 9, zh="一"), shifted]}, {"cues": [cue(10, 29, zh="二")]}])
+    out = make_cues(words, (0, 29), prov)
+    assert spans(out) == [(0, 9, "一"), (10, 29, "二")] and "10..29" in prov.calls[1][1]
+
+
+def test_one_failed_retry_does_not_give_up_the_other_gaps():
+    words = mk(40)
+    prov = FakeProvider([{"cues": [cue(0, 9), cue(20, 29)]}, ProviderError("slow"), {"cues": [cue(30, 39, zh="補")]}])
+    out = make_cues(words, (0, 39), prov)
+    assert (30, 39, "補") in spans(out) and [c["zh"] for c in out if 10 <= c["a"] < 20] == [""]
+    assert len(prov.calls) == 3
+
+
+def test_many_gaps_are_asked_as_one_range():
+    words = mk(60)
+    prov = FakeProvider([{"cues": [cue(a, a) for a in range(0, 60, 4)]}, {"cues": [cue(1, 59, zh="整段")]}])
+    assert spans(make_cues(words, (0, 59), prov)) == [(0, 0, "中"), (1, 59, "整段")] and len(prov.calls) == 2
+
+
+def test_answer_that_stops_early_keeps_its_cues_and_asks_only_for_the_rest():
+    words, stats = mk(30), {}
+    prov = FakeProvider([{"cues": [cue(0, 9, zh="一")]}, {"cues": [cue(10, 19, zh="二")]}, {"cues": [cue(20, 29, zh="三")]}])
+    out = make_cues(words, (0, 29), prov, stats)
+    assert spans(out) == [(0, 9, "一"), (10, 19, "二"), (20, 29, "三")] and stats == {}
+    users = [u for _, u, _ in prov.calls]
+    assert "10..29" in users[1] and "9: w9" not in users[1].splitlines() and "20..29" in users[2]
+    finalize_cues(out, words)
+
+
+def test_skipped_word_joins_its_neighbour_without_another_call():
+    words = mk(12)
+    prov = FakeProvider([{"cues": [cue(0, 4), cue(6, 10)]}])  # 5 in the middle and 11 at the end are missing
+    out = make_cues(words, (0, 11), prov)
+    assert [(c["a"], c["b"]) for c in out] == [(0, 4), (5, 11)] and len(prov.calls) == 1
+    assert out[1]["tokens"] == ["w5", "W6", "W7", "W8", "W9", "W10", "w11"]
+
+
+def test_unusable_answer_is_asked_again_under_a_different_prompt_each_time():
+    good = {"cues": [cue(0, 5, zh="好")]}
+    prov = FakeProvider([{"cues": []}, {"cues": []}, good])
+    assert spans(make_cues(mk(6), (0, 5), prov)) == [(0, 5, "好")]
+    assert len({u for _, u, _ in prov.calls}) == 3  # the bad answers are cached by prompt
+
+
+def test_retries_exhausted_leave_blank_rule_cues_only_for_the_missing_part(capsys):
+    words, stats = mk(30), {}
+    out = make_cues(words, (0, 29), FakeProvider([{"cues": [cue(0, 9, zh="一")]}, {"cues": []}, {"cues": []}]), stats)
+    assert out[0]["zh"] == "一" and out[1:] == rule_cues(words, 10, 29)
+    assert stats == {}  # not a dead chunk: part of it is translated
+    assert "words 10..29 fell back to rule cues" in capsys.readouterr().err
+
+
+def test_provider_error_on_the_retry_keeps_the_first_answer():
+    words = mk(30)
+    out = make_cues(words, (0, 29), FakeProvider([{"cues": [cue(0, 9, zh="一")]}, ProviderError("slow")]))
+    assert out[0]["zh"] == "一" and out[1:] == rule_cues(words, 10, 29)
+
+
+def test_salvage_refuses_cues_whose_tokens_belong_to_other_words():
+    words, stats = mk(30), {}
+    slipped = {"cues": [cue(0, 9, tokens=[f"w{i}" for i in range(15, 25)])]}
+    out = make_cues(words, (0, 29), FakeProvider([slipped] * 3), stats)
+    assert out == rule_cues(words, 0, 29) and stats == {"fallback_chunks": 1}
+
+
+def test_salvage_survives_malformed_cues():
+    bad = [5, {"a": "x", "b": 2}, {"a": 3, "b": 1, "tokens": [], "zh": ""}, {"a": 0, "b": 2, "tokens": [1], "zh": "x"}, cue(40, 50)]
+    prov = FakeProvider([{"cues": bad}, "junk", {"cues": [cue(0, 5, zh="好")]}])
+    assert spans(make_cues(mk(6), (0, 5), prov)) == [(0, 5, "好")]
 
 
 def test_out_of_range_index_rejects_batch():

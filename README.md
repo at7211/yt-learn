@@ -103,6 +103,8 @@ python3 -m pipeline.build <videoId> --model claude-opus-5-5 --effort high   # �
 | 22 分 | 30 | 32k | 108k | 18k | $0.52 |
 | 40 分 | 56 | 63k | 202k | 35k | $0.98 |
 
+上表不含翻譯檢查（review，每 60 句一次呼叫）：四支 23 到 44 分鐘的影片實測，每支多約 10 次呼叫、$0.11 到 $0.17、15 秒左右。
+
 經驗法則：一分鐘影片約 2.5 到 3.5 美分，一支 20 分鐘的演講約半美元。早期版本的每次呼叫還會載入本機的 MCP 伺服器、hooks 與使用者設定，固定開銷約 30k token；現在 `claude -p` 帶 `--strict-mcp-config --setting-sources ""`，降到約 3.6k。重跑同一支影片幾乎免費，回覆都快取在 `data/cache/`，只有 prompt 版本變了才會重新呼叫。
 
 還沒做的省錢空間：每個切句 chunk 都是獨立的 `claude -p` 程序，上面的固定開銷與系統提示每次重送，是輸入的大宗，chunk 切大一點、呼叫少一點就省；輸出裡一半是把英文原句抄回來，schema 改成只回切點與中譯可砍近半。
@@ -129,7 +131,7 @@ python3 -m pipeline.build <videoId> --model claude-opus-5-5 --effort high   # �
 ```
 extension/   Chrome MV3 擴充：在 YouTube、Udemy、Netflix（選擇性開啟）、HelloInterview 與 Coursera 分頁擷取字幕送到本機 server，並把課程疊在播放器上
 server.py    標準庫 HTTP server：靜態網頁、/ingest、/add、/jobs、/settings、/keys、/usage、產課佇列
-pipeline/    words（字詞正規化）→ chunk → segment（切句翻譯）→ vocab（挑字）→ intro（前情提要）→ build
+pipeline/    words（字詞正規化）→ chunk → segment（切句翻譯，漏的段落補問）→ review（連同前後文檢查翻譯、補漏）→ vocab（挑字）→ intro（前情提要）→ build
              settings（來源、模型、上限）、keys（API key）、cost 與 prices.json（牌價換算）、usage（用量帳本）
 web/         播放器：index.html、app.js、style.css、timing.js（純函式）、dict.js（查字典）、phrase.js（選字問 AI、筆記）、intro.js（前情提要）、settings.js（設定）、progress.js（進度）、handshake.js（與擴充功能握手）、lesson-source.js（課程來源）、ytid.js（網址解析）
 data/        raw/（字幕）、lessons/（課程 JSON）、cache/（LLM 回覆）、jobs/（build log）、keys.json（API key，0600）、usage.jsonl（用量帳本）、models.json（模型清單快取）

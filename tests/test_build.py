@@ -10,6 +10,7 @@ from pipeline.schema import validate_lesson
 from pipeline.words import normalize_words
 
 FIX = Path(__file__).parent / "fixtures"
+NOFIX = {"fixes": []}  # the translation check found nothing to change
 INTRO = {"title": "生產工程演講", "lines": ["談 AI 代理"]}
 
 
@@ -25,7 +26,7 @@ def fake_provider():
         return {"cues": [{"a": a, "b": b, "tokens": [words[i]["w"] for i in range(a, b + 1)], "zh": "譯文"}]}
 
     vocab = {"vocab": [{"term": "production", "pos": "n.", "ipa": "/prəˈdʌkʃən/", "zh": "正式環境", "cues": [0]}]}
-    return FakeProvider([seg(0, 119), seg(120, 145), vocab, INTRO])
+    return FakeProvider([seg(0, 119), seg(120, 145), NOFIX, vocab, INTRO])
 
 
 def test_build_with_fake_provider_matches_schema():
@@ -66,7 +67,7 @@ def test_limit_seconds_sets_covered_seconds():
     words = normalize_words(raw["events"], 1378)
     n = sum(1 for w in words if w["t"] < 30)
     resp = [{"cues": [{"a": 0, "b": n - 1, "tokens": [w["w"] for w in words[:n]], "zh": "譯"}]},
-            {"vocab": []}, INTRO]
+            NOFIX, {"vocab": []}, INTRO]
     lesson, _ = build_lesson(raw, FakeProvider(resp), limit_seconds=30)
     assert validate_lesson(lesson) == []
     assert lesson["coveredSeconds"] == 30 and len(lesson["words"]) == n
@@ -131,7 +132,7 @@ def test_build_partial_failure_still_writes(tmp_path, capsys):
     target = _setup(tmp_path)
     words = normalize_words(load("raw_small.json")["events"], 1378)
     ok = {"cues": [{"a": 120, "b": 145, "tokens": [words[i]["w"] for i in range(120, 146)], "zh": "譯"}]}
-    prov = FakeProvider([ProviderError("boom"), ok, ProviderError("vocab boom"), ProviderError("intro boom")])
+    prov = FakeProvider([ProviderError("boom"), ok, NOFIX, NOFIX, ProviderError("vocab boom"), ProviderError("intro boom")])
     assert main(["puh91fohvTA"], data_dir=tmp_path, provider_factory=lambda m, c: prov) == 0
     out = json.loads(target.read_text(encoding="utf-8"))
     assert validate_lesson(out) == [] and out["vocab"] == []
@@ -145,7 +146,7 @@ def test_build_survives_dead_provider_via_build_lesson():
 
 
 def test_build_survives_garbage_responses():
-    lesson, stats = build_lesson(load("raw_small.json"), FakeProvider([{"x": 1}, "junk", {"vocab": 3}, {"title": "", "lines": []}, "junk"]))
+    lesson, stats = build_lesson(load("raw_small.json"), FakeProvider([{"x": 1}, "junk"] * 3 + [{"vocab": 3}, {"title": "", "lines": []}, "junk"]))
     assert validate_lesson(lesson) == []
     assert lesson["vocab"] == [] and stats["fallback_chunks"] == 2
 
@@ -163,6 +164,7 @@ def test_manual_caption_lesson_has_addressable_cues():
     prov = FakeProvider([
         {"cues": [{"a": 0, "b": 2, "tokens": toks[0:3], "zh": "我回家了。"},
                   {"a": 3, "b": 7, "tokens": toks[3:8], "zh": "然後我們吃了晚餐。"}]},
+        NOFIX,
         {"vocab": []},
         INTRO,
     ])
@@ -174,19 +176,18 @@ def test_manual_caption_lesson_has_addressable_cues():
 
 
 def test_build_invalid_intro_is_omitted_but_lesson_still_builds():
-    words = normalize_words(load("raw_small.json")["events"], 1378)
-    seg = {"cues": [{"a": 0, "b": len(words) - 1, "tokens": [w["w"] for w in words], "zh": "譯文"}]}
     bad = {"title": "a\nb\nc", "lines": ["x"]}
-    prov = FakeProvider([seg, seg, {"vocab": []}, bad, bad])  # rejected, retried once, rejected again
+    prov = FakeProvider(fake_provider().responses[:-1] + [bad, bad])  # rejected, retried once, rejected again
     lesson, stats = build_lesson(load("raw_small.json"), prov)
-    assert "intro" not in lesson and stats["intro_failed"] == 1 and len(prov.calls) == 5
+    assert "intro" not in lesson and stats["intro_failed"] == 1 and len(prov.calls) == 6
     assert validate_lesson(lesson) == []
 
 
 def test_build_reports_weighted_progress():
     calls = []
     build_lesson(load("raw_small.json"), fake_provider(), progress=lambda phase, done, total: calls.append((phase, done, total)))
-    assert calls == [("segment", 1, 5), ("segment", 2, 5), ("vocab", 2, 5), ("intro", 4, 5), ("finish", 5, 5)]
+    assert calls == [("segment", 1, 7), ("segment", 2, 7), ("review", 2, 7), ("vocab", 4, 7), ("intro", 6, 7),
+                     ("finish", 7, 7)]
 
 
 def test_progress_file_written_by_cli(tmp_path, monkeypatch):
@@ -194,7 +195,7 @@ def test_progress_file_written_by_cli(tmp_path, monkeypatch):
     (tmp_path / "raw" / "puh91fohvTA.json").write_text(json.dumps(load("raw_small.json")), "utf-8")
     prog = tmp_path / "jobs" / "puh91fohvTA.progress.json"
     assert main(["puh91fohvTA", "--progress-file", str(prog)], data_dir=tmp_path, provider_factory=lambda m, c: fake_provider()) == 0
-    assert json.loads(prog.read_text("utf-8")) == {"phase": "finish", "done": 5, "total": 5}
+    assert json.loads(prog.read_text("utf-8")) == {"phase": "finish", "done": 7, "total": 7}
     assert not list(prog.parent.glob("*.tmp"))
     # the env var is the default for the flag
     monkeypatch.setenv("YTLEARN_PROGRESS_FILE", str(tmp_path / "env.json"))
@@ -356,7 +357,7 @@ def test_lesson_records_provider_usage_and_cost(tmp_path):
     assert main(["puh91fohvTA", "--model", "claude-sonnet-5-5"], data_dir=tmp_path, provider_factory=lambda *a, **k: fp) == 0
     lesson = json.loads((tmp_path / "lessons" / "puh91fohvTA.json").read_text("utf-8"))
     assert lesson["provider"] == "claude-cli" and lesson["modelId"] == "claude-sonnet-5-5" and lesson["effortSent"] == "default"
-    assert lesson["usage"] == {"input": 400, "cacheRead": 0, "cacheWrite": 0, "output": 40}
+    assert lesson["usage"] == {"input": 500, "cacheRead": 0, "cacheWrite": 0, "output": 50}
     assert lesson["costUsd"] == pytest.approx(cost.cost_usd("claude-sonnet-5-5", lesson["usage"])) and lesson["priceDate"] == "2026-11-04"
 
 
@@ -366,7 +367,7 @@ def test_usage_file_holds_final_snapshot(tmp_path):
     fp = RecordingFake(fake_provider().responses)
     assert main(["puh91fohvTA", "--usage-file", str(uf), "--model", "claude-sonnet-5-5"], data_dir=tmp_path, provider_factory=lambda *a, **k: fp) == 0
     d = json.loads(uf.read_text("utf-8"))
-    assert d["usage"]["input"] == 400 and d["modelId"] == "claude-sonnet-5-5" and d["costUsd"] > 0 and d["ts"] and d["pid"] == os.getpid()
+    assert d["usage"]["input"] == 500 and d["modelId"] == "claude-sonnet-5-5" and d["costUsd"] > 0 and d["ts"] and d["pid"] == os.getpid()
     assert d["provider"] == "claude-cli"  # canonical name, so an orphan sweep can bill it to the right bucket
 
 
@@ -472,3 +473,17 @@ def test_main_scrubs_the_api_key_from_printed_errors(tmp_path, monkeypatch, caps
     assert main(["puh91fohvTA", "--provider", "anthropic-api"], data_dir=tmp_path, provider_factory=_effort_spy({})) == 1
     err = capsys.readouterr().err
     assert "bad thing near <key>" in err and "0123456789" not in err
+
+
+def test_build_repairs_a_chunk_that_stopped_early_and_reports_it(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("YTLEARN_WORKERS", "1")  # the scripted answers are in chunk order
+    target = _setup(tmp_path)
+    words = normalize_words(load("raw_small.json")["events"], 1378)
+
+    def seg(a, b, zh="譯文"):
+        return {"cues": [{"a": a, "b": b, "tokens": [words[i]["w"] for i in range(a, b + 1)], "zh": zh}]}
+    prov = FakeProvider([seg(0, 19), seg(20, 119, ""), seg(120, 145), {"fixes": [{"i": 1, "zh": "補上"}]}, {"vocab": []}, INTRO])
+    assert main(["puh91fohvTA"], data_dir=tmp_path, provider_factory=lambda m, c: prov) == 0
+    out = json.loads(target.read_text(encoding="utf-8"))
+    assert validate_lesson(out) == [] and [c["zh"] for c in out["cues"]] == ["譯文", "補上", "譯文"]
+    assert "fallback_chunks=0/2 review_fixes=1 review_failed=0 untranslated=0 " in capsys.readouterr().out

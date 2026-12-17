@@ -214,7 +214,7 @@ def test_build_lesson_passes_ref_to_every_chunk_and_lesson_has_no_ref():
         return {"cues": [{"a": a, "b": b, "tokens": [words[i]["w"] for i in range(a, b + 1)], "zh": "譯"}]}
 
     vocab = {"vocab": [{"term": "production", "pos": "n.", "ipa": "/x/", "zh": "正式環境", "cues": [0]}]}
-    prov = FakeProvider([seg(*chunks[0]), seg(*chunks[1]), vocab, INTRO])
+    prov = FakeProvider([seg(*chunks[0]), seg(*chunks[1]), {"fixes": []}, vocab, INTRO])
     lesson, stats = build_lesson(raw, prov)
     seg_calls = prov.calls[:2]
     for (system, user, schema), (a, b) in zip(seg_calls, chunks):

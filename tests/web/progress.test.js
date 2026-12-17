@@ -12,7 +12,8 @@ test('capture phases are indeterminate with elapsed seconds', () => {
 test('building without progress is indeterminate; with progress it is a weighted percentage', () => {
   assert.deepEqual(barState({ state: 'building' }, 1), { mode: 'indet', pct: 0, label: '準備中…' });
   assert.deepEqual(barState({ state: 'building', progress: { phase: 'segment', done: 3, total: 12 } }, 1),
-    { mode: 'det', pct: 25, label: '切句 3/9（25%）' });
+    { mode: 'det', pct: 25, label: '切句 3/7（25%）' });
+  assert.equal(barState({ state: 'building', progress: { phase: 'review', done: 7, total: 12 } }, 1).label, '檢查翻譯（58%）');
   assert.equal(barState({ state: 'building', progress: { phase: 'vocab', done: 9, total: 12 } }, 1).label, '挑選單字（75%）');
   assert.equal(barState({ state: 'building', progress: { phase: 'intro', done: 11, total: 12 } }, 1).label, '前情提要（92%）');
   assert.equal(barState({ state: 'building', progress: { phase: 'finish', done: 12, total: 12 } }, 1).label, '收尾（100%）');
