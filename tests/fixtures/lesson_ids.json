@@ -6,6 +6,7 @@
     ["https://www.youtube.com/watch?v=puh91fohvTA", "puh91fohvTA"],
     ["https://youtu.be/puh91fohvTA?si=abc123", "puh91fohvTA"],
     ["https://www.youtube.com/shorts/abc-DEF_123", "abc-DEF_123"],
+    ["https://www.youtube.com/live/puh91fohvTA", "puh91fohvTA"],
     ["udemy-12345", "udemy-12345"],
     ["https://www.youtube.com/watch?v=udemy-12345", "udemy-12345"],
     ["udemy.5800738", "udemy.5800738"],

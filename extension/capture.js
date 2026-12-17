@@ -2,7 +2,7 @@
 /* MAIN world。ytLearnCapture({expectVideoId, timeoutMs, pollMs, inPlace, forceMs}) -> Promise<raw>；錯誤一律 throw 中文訊息。
    所有等待都有期限；結束時（成功、失敗、逾時）清掉自己排的計時器，並把 CC／靜音／播放狀態還原成呼叫前的樣子。
    播放器回傳的 videoId 與 expectVideoId 不同時視為「尚未就緒」繼續輪詢；到期時若曾看到別的 videoId → 播放器資料與網址不一致，否則 → 逾時。
-   inPlace 時若分頁網址的 v 已不是 expectVideoId（使用者換了影片）→ 立刻 播放器資料與網址不一致。
+   inPlace 時若分頁網址的影片 id（/watch 的 v 或 /live/<id>）已不是 expectVideoId（使用者換了影片）→ 立刻 播放器資料與網址不一致。
    強制重抓（每次擷取最多一次）：forceMs 內沒有找到 timedtext 請求，或 json3 為空／下載失敗時，清掉 Resource Timing 並切換 CC 讓播放器重新請求字幕。 */
 globalThis.ytLearnCapture = async function (opts) {
   opts = opts || {};
@@ -13,7 +13,13 @@ globalThis.ytLearnCapture = async function (opts) {
   const PLAY_WINDOW_MS = 3000;
   const CC_TOGGLE_MS = 200;
   const log = (...a) => console.log('[yt-learn]', ...a);
-  const expectVideoId = opts.expectVideoId || new URL(location.href).searchParams.get('v');
+  /* 分頁網址的影片 id：/watch?v=<id>，或直播／直播存檔頁的 /live/<id>。 */
+  const pageVideoId = () => {
+    const u = new URL(location.href);
+    const live = /^\/live\/([A-Za-z0-9_-]{11})\/?$/.exec(u.pathname);
+    return live ? live[1] : u.searchParams.get('v');
+  };
+  const expectVideoId = opts.expectVideoId || pageVideoId();
   const deadline = Date.now() + timeoutMs;
   const left = () => deadline - Date.now();
   const timers = new Set();
@@ -48,7 +54,7 @@ globalThis.ytLearnCapture = async function (opts) {
   const checkNav = () => {
     if (!inPlace) return;
     let v = null;
-    try { v = new URL(location.href).searchParams.get('v'); } catch (e) { log('ignored', e); }
+    try { v = pageVideoId(); } catch (e) { log('ignored', e); }
     if (v !== expectVideoId) throw mismatchError();
   };
 

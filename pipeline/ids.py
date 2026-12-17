@@ -61,7 +61,7 @@ def parse_youtube_id(s) -> str | None:
         if u.path == "/watch":
             v = parse_qs(u.query).get("v")
             return _yt_ok(v[0]) if v else None
-        if host != "m.youtube.com" and len(parts) == 2 and parts[0] in ("shorts", "embed"):
+        if host != "m.youtube.com" and len(parts) == 2 and parts[0] in ("shorts", "embed", "live"):
             return _yt_ok(parts[1])
     elif host == "youtu.be" and len(parts) == 1:
         return _yt_ok(parts[0])

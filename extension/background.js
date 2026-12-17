@@ -191,12 +191,14 @@ const startup = cleanupOwnedTabs();
 
 /* ---------- 入口 ---------- */
 
-// 'youtube' for a www.youtube.com watch page, 'udemy' for a www.udemy.com lecture page, 'coursera' for a
+// 'youtube' for a www.youtube.com watch page (/watch… or /live/<id>), 'udemy' for a www.udemy.com lecture page, 'coursera' for a
 // www.coursera.org lecture page, 'netflix' for a www.netflix.com/watch/<digits> page, 'hellointerview' for a
 // www.hellointerview.com/learn/<path> page, else null. Pages where the capture happens in place.
+// /live/<id> is the watch page of a live stream or its archive. Same rule as extension/overlay-state.js lessonIdFromUrl.
+const YT_LIVE_URL_RE = /^https:\/\/www\.youtube\.com\/live\/[A-Za-z0-9_-]{11}\/?(?:[?#]|$)/;
 function siteOfUrl(url) {
   if (typeof url !== 'string') return null;
-  if (url.startsWith('https://www.youtube.com/watch')) return 'youtube';
+  if (url.startsWith('https://www.youtube.com/watch') || YT_LIVE_URL_RE.test(url)) return 'youtube';
   if (ytLearnParseUdemyUrl(url)) return 'udemy';
   if (ytLearnParseCourseraUrl(url)) return 'coursera';
   if (netflixMovieIdOfUrl(url)) return 'netflix';

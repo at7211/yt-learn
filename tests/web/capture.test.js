@@ -324,6 +324,21 @@ test('inPlace: user navigates to another video mid-capture -> 播放器資料與
   assert.equal(page.active.size, 0);
 });
 
+test('inPlace on a /live/<id> page: the path names the video; leaving it mid-capture -> 播放器資料與網址不一致', async () => {
+  const ok = makePage();
+  ok.ctx.location.href = 'https://www.youtube.com/live/' + VID + '?si=abc';
+  assert.equal((await ok.run({ inPlace: true })).videoId, VID);
+  const noExpect = makePage();
+  noExpect.ctx.location.href = 'https://www.youtube.com/live/' + VID;
+  assert.equal((await noExpect.ctx.ytLearnCapture({})).videoId, VID);
+  const page = makePage({ timedtextAfter: 1e9, videoPaused: true });
+  page.ctx.location.href = 'https://www.youtube.com/live/' + VID;
+  const p = page.run({ inPlace: true, timeoutMs: 5000 });
+  setTimeout(() => { page.ctx.location.href = 'https://www.youtube.com/live/zzzzzzzzzzz'; }, 60);
+  assert.equal(await rejection(p), '播放器資料與網址不一致');
+  assert.equal(page.active.size, 0);
+});
+
 test('inPlace timeout: muted, paused and CC restored', async () => {
   const page = makePage({ timedtextAfter: 1e9, videoPaused: true, videoMuted: false, ccPressed: 'false' });
   assert.match(await rejection(page.run({ inPlace: true, timeoutMs: 400, pollMs: 20, forceMs: 50 })), /^逾時/);
