@@ -173,6 +173,8 @@
     S = O.markBuilding(S, tok);
     showPill(tok, O.pillText(null));
     let buildFailed = false;
+    let seen = false; // the server has answered with this job at least once
+    let lost = 0; // consecutive missing replies after that: the server died and a new one knows nothing of the job
     let pollErrors = 0; // consecutive {error} replies (server gone after ingest); 3 in a row ends the wait
     send({ type: 'ytlearn:build', videoId: tok.videoId, url: location.href }).then((r) => {
       if (O.isStale(S, tok)) return;
@@ -194,7 +196,10 @@
       }
       pollErrors = 0;
       const job = res && res.job;
+      if (!job && seen && ++lost >= 3) { failBuild(tok, '本機 server 中途重新啟動，這次產課中斷了，請再按一次圖示'); return; }
       if (job) {
+        seen = true;
+        lost = 0;
         const phase = O.jobPhase(job);
         if (phase === 'error') { failBuild(tok, O.pillText(job).slice(O.PILL_PREFIX.length)); return; }
         showPill(tok, O.pillText(job));

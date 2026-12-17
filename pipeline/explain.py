@@ -385,6 +385,10 @@ class Jobs:
             out["error"] = job["error"]
         return out
 
+    def busy(self) -> bool:
+        with self._lock:
+            return any(j["state"] == "pending" for j in self._jobs.values())
+
     def get(self, key: str) -> dict | None:
         with self._lock:
             job = self._jobs.get(key)

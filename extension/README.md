@@ -1,6 +1,7 @@
-yt-learn 擷取擴充功能（v1.9.1，未封裝）。
+yt-learn 擷取擴充功能（v1.10.0，未封裝）。
 支援站點：YouTube 影片頁（https://www.youtube.com/watch?v=<id>）、Udemy 講座頁（https://www.udemy.com/course/<slug>/learn/lecture/<id>，課程 id 為 udemy.<lectureId>）、Netflix 播放頁（選擇性開啟，見下）、HelloInterview 課程頁（https://www.hellointerview.com/learn/…）與 Coursera 影片頁（https://www.coursera.org/learn/<slug>/lecture/<itemId>/<標題>，課程 id 為 coursera.<slug>.<itemId>）。五站共用同一個疊層引擎（overlay.js），站點差異都在 site.js 的轉接層（課程 id、播放器 {root, video}、廣告、隱藏原生字幕、換頁事件）。
 載入：chrome://extensions → 開啟開發人員模式 → 載入未封裝項目 → 選此 extension/ 資料夾。改過檔案後按該擴充功能的「重新載入」，並重新整理 http://127.0.0.1:8765 的分頁。
+自動啟動 server：先在專案資料夾執行一次 python3 native/install.py。api() 連不上 127.0.0.1:8765 時，worker 用 chrome.runtime.sendNativeMessage 叫 local.ytlearn.server（native/host.py）啟動 server 再重送一次；bridge.js 在首頁看得見時每 5 分鐘送 ytlearn:wake，避免 server 閒置結束。manifest 的 key 固定擴充功能 id（登記檔只放行這個 id）；從 1.9.x 更新時 id 會變，Chrome 裡要移除再重新載入，Netflix 也要重新啟用。
 入口一（圖示，疊層模式）：在 https://www.youtube.com/watch?v=<id> 分頁按工具列圖示 → 課程直接疊在 YouTube 播放器上（英文字幕＋當前單字橘色、繁中字幕、右側單字面板、開場 10 秒前情提要卡），再按一次關掉。這支還沒有課程時，播放器左下角出現小 pill「yt-learn：擷取字幕… → 產生課程 x% → 完成」，在目前分頁擷取字幕、等產課完成後自動疊上，不開新分頁。手動關掉後換片不會自動打開；開著時換到有課程的影片會自動疊上。
 疊層快捷鍵（只在疊層開著時攔，輸入框內不攔；YouTube 自己的 Space、← →、F、C、K、J、L、M 不受影響）：Z 中文・E 英文・V 單字面板・B 黑底（暗色漸層）・R 重播本句・[ ] 上一句／下一句。
 查字典：點字幕裡的任何一個字，影片暫停並在旁邊的小視窗開劍橋英漢字典（overlay.js 送 ytlearn:dict，worker 用 chrome.windows.create 開 520×760 popup，視窗 id 記在 storage.session 的 dictWindowId，之後的查詢沿用同一個視窗；只接受 https://dictionary.cambridge.org/ 的網址）。

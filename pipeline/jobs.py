@@ -274,6 +274,11 @@ class BuildQueue:
                 self._thread.start()
         self._q.put(vid)
 
+    def busy(self) -> bool:
+        """Whether a build is queued or running."""
+        with self._lock:
+            return bool(self._pending) or self._proc is not None
+
     def _loop(self):
         while not self._stop.is_set():
             vid = self._q.get()

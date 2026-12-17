@@ -58,6 +58,14 @@ Personal, local-only tool; see [Terms-of-service & scope](#terms-of-service--sco
 
 ```bash
 cd yt-learn
+python3 native/install.py    # 只要一次：讓擴充功能可以自己啟動本機 server
+```
+
+然後在 `chrome://extensions` 重新載入擴充功能。server 不必常駐：擴充功能連不上時，會透過 Chrome 的 Native Messaging 請瀏覽器執行 `native/host.py`，由它在背景啟動 `server.py`；30 分鐘沒有請求、也沒有課在產時 server 會自己結束，下次用到再啟動。要開首頁請用擴充功能圖示的右鍵選單（server 沒開時直接打網址會連不上）。搬動資料夾、換 Python 或 `claude`／`codex` 的安裝位置後，重跑一次 `native/install.py`；`--uninstall` 移除。這樣啟動的 server 不會讀到終端機裡的 `YTLEARN_*` 環境變數，請改用首頁的「設定」。
+
+不裝也可以，照舊自己開著 server（不會自動結束）：
+
+```bash
 python3 server.py            # http://127.0.0.1:8765
 ```
 
@@ -130,6 +138,7 @@ python3 -m pipeline.build <videoId> --model claude-opus-5-5 --effort high   # �
 
 ```
 extension/   Chrome MV3 擴充：在 YouTube、Udemy、Netflix（選擇性開啟）、HelloInterview 與 Coursera 分頁擷取字幕送到本機 server，並把課程疊在播放器上
+native/      擴充功能用來啟動 server 的 native messaging host 與安裝程式
 server.py    標準庫 HTTP server：靜態網頁、/ingest、/add、/jobs、/settings、/keys、/usage、產課佇列
 pipeline/    words（字詞正規化）→ chunk → segment（切句翻譯，漏的段落補問）→ review（連同前後文檢查翻譯、補漏）→ vocab（挑字）→ intro（前情提要）→ build
              settings（來源、模型、上限）、keys（API key）、cost 與 prices.json（牌價換算）、usage（用量帳本）
