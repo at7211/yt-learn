@@ -22,10 +22,14 @@
 
 Request hardening (every route): the Host header must name this server (127.0.0.1 / localhost /
 [::1] on our port) so DNS-rebinding pages are refused; a POST must be Content-Type: application/json
-(no CORS-"simple" form/text posts); a request carrying an Origin must come from the local UI, from a
-Chrome extension (the yt-learn worker's POSTs carry Origin: chrome-extension://<id>; WebKit browsers
-such as Kalos send webkit-extension://<uuid> on GETs too and need it echoed for CORS), or from
+(no CORS-"simple" form/text posts); a request carrying an Origin must come from the local UI, from the
+yt-learn extension itself (its id follows from the "key" in extension/manifest.json: the worker's POSTs
+carry Origin: chrome-extension://<id>; Kalos, a WebKit browser, sends webkit-extension://<id> on GETs too
+and needs it echoed for CORS; other extensions are refused. A browser that gives the extension another id
+needs its origin in $YTLEARN_EXTENSION_ORIGINS, comma-separated, read once at start, so the server has to be
+started by hand with it: the native host's launcher does not pass it on), or from
 https://www.youtube.com, and that last one only for POST /ingest (the bookmarklet) and preflights.
+Every response forbids framing and MIME sniffing and carries a Content-Security-Policy for the player UI.
 
 With --idle-exit SECONDS (how native/host.py starts it) the server stops by itself after that long without
 a request, never while a lesson or an explanation is in progress.
@@ -42,6 +46,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from native.install import extension_id
 from pipeline import explain, keys, llm, settings, usage
 from pipeline.ids import LESSON_ID_RE, parse_lesson_id
 from pipeline.jobs import BudgetBlocked, BuildQueue, IllegalTransition, JobStore
@@ -54,6 +59,28 @@ LIST_MODELS = {"anthropic": llm.AnthropicApiProvider.list_models, "openai": llm.
 PCT_MAX = 9999  # the budget percentage shown is clamped here
 # keys.json and models.json are read-merge-write files: concurrent /keys and /keys/test saves take turns
 _SAVE_LOCK = threading.Lock()
+EXTENSION_SCHEMES = ("chrome-extension://", "webkit-extension://")
+# The player UI: its own files, the YouTube IFrame API and player, Google Fonts. Never framed.
+CSP = ("default-src 'none'; script-src 'self' https://www.youtube.com; "
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+       "img-src 'self'; connect-src 'self'; frame-src https://www.youtube.com; "
+       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
+
+def extension_origins(root=ROOT, environ=os.environ) -> frozenset:
+    """The Origins the yt-learn extension sends: both schemes with the id of ``extension/manifest.json``'s
+    key, plus any listed in ``$YTLEARN_EXTENSION_ORIGINS`` (comma-separated)."""
+    out = set()
+    try:
+        eid = extension_id(Path(root) / "extension" / "manifest.json")
+        out.update(scheme + eid for scheme in EXTENSION_SCHEMES)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass  # no readable key: only the listed origins count
+    for o in (environ.get("YTLEARN_EXTENSION_ORIGINS") or "").split(","):
+        o = o.strip().rstrip("/")
+        if o.startswith(EXTENSION_SCHEMES):
+            out.add(o)
+    return frozenset(out)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -63,6 +90,7 @@ class Handler(SimpleHTTPRequestHandler):
     explains: explain.Jobs = None
     transport = staticmethod(llm.urllib_transport)
     provider_factory = staticmethod(explain.make_provider)
+    extension_origins: frozenset = extension_origins()
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(self.root / "web"), **kw)
@@ -83,7 +111,8 @@ class Handler(SimpleHTTPRequestHandler):
         """The Origin to echo in Access-Control-Allow-Origin, or None."""
         origin = self.headers.get("Origin")
         if origin and origin.startswith(self.WEBKIT_EXTENSION):
-            return origin  # WebKit applies CORS to the extension's fetches; Chrome does not
+            # WebKit applies CORS to the extension's fetches; Chrome does not
+            return origin if origin in self.extension_origins else None
         if origin not in self._allowed_origins():
             return None
         if origin == self.YOUTUBE and urlsplit(self.path).path != "/ingest":
@@ -102,8 +131,10 @@ class Handler(SimpleHTTPRequestHandler):
             return True
         origin = self.headers.get("Origin")
         if origin is not None:
-            if origin.startswith(("chrome-extension://", self.WEBKIT_EXTENSION)):
-                pass  # the extension's service worker (unpacked ids vary, so no pinning)
+            if origin.startswith(EXTENSION_SCHEMES):
+                if origin not in self.extension_origins:  # some other extension
+                    self.send_error(403, "Extension origin not allowed")
+                    return True
             elif origin not in self._allowed_origins():
                 self.send_error(403, "Origin not allowed")
                 return True
@@ -125,6 +156,9 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Allow-Private-Network", "true")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", CSP)
         super().end_headers()
 
     def do_OPTIONS(self):
@@ -473,7 +507,7 @@ class Handler(SimpleHTTPRequestHandler):
         if enqueue:
             self.queue.enqueue(vid)
         out = {"ok": True, "videoId": vid, "events": len(obj["events"]),
-               "next": f"python3 -m pipeline.build {vid}"}
+               "next": f"python3 -m pipeline.build {'-- ' if vid.startswith('-') else ''}{vid}"}
         job = self.jobs.get(vid)
         if job is not None:
             out["job"] = JobStore.to_public(job)

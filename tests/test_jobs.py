@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -10,6 +11,8 @@ import pytest
 
 from pipeline import jobs
 from pipeline.jobs import IllegalTransition, JobStore, canonical_url, parse_video_id
+
+ROOT = Path(__file__).resolve().parent.parent
 
 FIX = Path(__file__).parent / "fixtures" / "urls.json"
 V = "puh91fohvTA"
@@ -581,3 +584,12 @@ def test_usage_file_that_cannot_be_deleted_is_left_for_the_sweep(tmp_path, monke
     q.sweep_orphans()  # the stub's pid is gone: recorded exactly once now
     rows = usage.path_for(tmp_path).read_text("utf-8").splitlines()
     assert len(rows) == 1 and json.loads(rows[0])["state"] == "orphan"
+
+
+def test_default_build_command_passes_the_id_after_a_double_dash(tmp_path, monkeypatch):
+    # an id may start with "-": without "--" argparse reads it as an option and the build never starts
+    monkeypatch.delenv("YTLEARN_BUILD_CMD", raising=False)
+    cmd = jobs.BuildQueue(JobStore(), tmp_path)._cmd("-abcdefghij")
+    assert cmd[1:] == ["-m", "pipeline.build", "--", "-abcdefghij"]
+    r = subprocess.run(cmd, cwd=tmp_path, capture_output=True, text=True, env={**{k: v for k, v in os.environ.items() if not k.startswith("YTLEARN_")}, "PYTHONPATH": str(ROOT)})
+    assert "cannot read" in r.stderr and "-abcdefghij.json" in r.stderr  # reached the build, not a usage error

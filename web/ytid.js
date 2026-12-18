@@ -97,6 +97,12 @@ export function parseLessonId(s) {
   return parseVideoId(s);
 }
 
+// The terminal command that builds a lesson. "--" goes before an id that starts with "-", which argparse
+// would otherwise read as an option.
+export function buildCommand(id) {
+  return 'python3 -m pipeline.build ' + (id.startsWith('-') ? '-- ' : '') + id;
+}
+
 // 'youtube' | 'udemy' | 'netflix' | 'hellointerview' | 'coursera' for a valid lesson id, else null
 export function lessonSource(id) {
   if (typeof id !== 'string' || !LESSON_ID_RE.test(id)) return null;

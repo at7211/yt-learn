@@ -262,7 +262,7 @@ class BuildQueue:
         env = os.environ.get("YTLEARN_BUILD_CMD")
         if env:
             return shlex.split(env) + [vid]
-        return [sys.executable, "-m", "pipeline.build", vid]
+        return [sys.executable, "-m", "pipeline.build", "--", vid]  # an id may start with "-" (default command only)
 
     def enqueue(self, vid):
         with self._lock:

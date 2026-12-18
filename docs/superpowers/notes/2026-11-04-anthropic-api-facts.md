@@ -4,7 +4,6 @@ Date compiled: 2026-11-04.
 SK = /private/tmp/claude-501/bundled-skills/2.1.316/da0498237dcad9acdeeb199e4ee4cf0a/claude-api
 (NOTE: the skill actually extracted to version 2.1.316 / hash da0498...; the path in the task text, 2.1.312/bb4772..., was not used.)
 Docs fetched live 2026-11-04: P=https://platform.claude.com/docs/en/...
-Local copy of pricing page fetch: /Users/jaychou/.claude/projects/-Users-jaychou-side-project/cde8b891-b96a-466f-af6a-c3caf2795364/tool-results/toolu_01VgG457UNBUaRctTHVA4HoG.txt
 
 ## 1. Endpoint + headers
 - POST https://api.anthropic.com/v1/messages  (SK/curl/examples.md:16)

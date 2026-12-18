@@ -82,3 +82,9 @@ test('lessonSource agrees with lesson_ids.json', () => {
     assert.equal(parseUdemyUrl(bad), null);
   }
 });
+
+test('buildCommand puts -- before an id that starts with a dash', async () => {
+  const { buildCommand } = await import('../../web/ytid.js');
+  assert.equal(buildCommand('puh91fohvTA'), 'python3 -m pipeline.build puh91fohvTA');
+  assert.equal(buildCommand('-abcdefghij'), 'python3 -m pipeline.build -- -abcdefghij');
+});
