@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -6,6 +7,7 @@ import urllib.request
 import pytest
 
 import server
+from native.install import extension_id
 from pipeline import jobs, settings
 from tests.test_schema import GOOD
 
@@ -331,16 +333,55 @@ def test_extension_style_post_without_origin_ok(base, tmp_path):
     assert code == 200
 
 
+EXT_ID = extension_id(server.ROOT / "extension" / "manifest.json")
+
+
 def test_extension_worker_origin_post_ok(base, tmp_path):
     # Chrome's extension service worker sends Origin: chrome-extension://<id> on POST.
-    code, _, h = req(base + "/ingest", json.dumps(GOOD).encode(), "POST",
-                     {"Origin": "chrome-extension://abcdefghijklmnopabcdefghijklmnop"})
+    code, _, h = req(base + "/ingest", json.dumps(GOOD).encode(), "POST", {"Origin": "chrome-extension://" + EXT_ID})
     assert code == 200 and "Access-Control-Allow-Origin" not in h
 
 
+@pytest.mark.parametrize("origin", ["chrome-extension://abcdefghijklmnopabcdefghijklmnop",
+                                    "webkit-extension://00000000-0000-4000-8000-000000000000",
+                                    "chrome-extension://" + EXT_ID + "x", "webkit-extension://"])
+def test_other_extension_origins_refused(base, tmp_path, origin):
+    # Any other installed extension: no reads, no writes, no preflight, no CORS echo.
+    code, _, h = req(base + "/keys", headers={"Origin": origin})
+    assert code == 403 and "Access-Control-Allow-Origin" not in h
+    code, _, _ = req(base + "/settings", json.dumps(GOOD_SETTINGS).encode(), "POST", {"Origin": origin})
+    assert code == 403 and not (tmp_path / "data" / "settings.json").exists()
+    code, _, h = raw_req(base, "OPTIONS", "/add", headers={"Origin": origin})
+    assert code == 403 and "Access-Control-Allow-Origin" not in h
+
+
+def test_extension_origins_from_manifest_key_and_env(tmp_path):
+    assert server.extension_origins(environ={}) == {"chrome-extension://" + EXT_ID, "webkit-extension://" + EXT_ID}
+    extra = server.extension_origins(environ={"YTLEARN_EXTENSION_ORIGINS":
+                                              " webkit-extension://AAAA-1/ ,https://evil.example,chrome-extension://b"})
+    assert extra - server.extension_origins(environ={}) == {"webkit-extension://AAAA-1", "chrome-extension://b"}
+    # no manifest (or no key in it): nothing is trusted by default
+    assert server.extension_origins(tmp_path, {}) == frozenset()
+
+
+def test_security_headers_on_every_response(base, tmp_path):
+    for path in ("/index.html", "/lessons", "/nope"):
+        _, _, h = req(base + path)
+        assert h["X-Frame-Options"] == "DENY" and h["X-Content-Type-Options"] == "nosniff"
+        assert "frame-ancestors 'none'" in h["Content-Security-Policy"]
+        assert "script-src 'self' https://www.youtube.com;" in h["Content-Security-Policy"]
+
+
+def test_player_page_has_no_inline_script():
+    # the Content-Security-Policy allows none
+    html = (server.ROOT / "web" / "index.html").read_text("utf-8")
+    scripts = re.findall(r"<script\b[^>]*>", html)
+    assert scripts and all(" src=" in s for s in scripts) and not re.search(r"\son[a-z]+\s*=", html)
+
+
 def test_webkit_extension_origin_allowed_and_echoed(base, tmp_path):
-    # WebKit browsers (e.g. Kalos) send webkit-extension://<uuid>, on GETs too, and need the CORS echo.
-    origin = "webkit-extension://00000000-0000-4000-8000-000000000000"
+    # WebKit browsers (e.g. Kalos) send webkit-extension://<id>, on GETs too, and need the CORS echo.
+    origin = "webkit-extension://" + EXT_ID
     code, _, h = req(base + "/lessons", headers={"Origin": origin})
     assert code == 200 and h["Access-Control-Allow-Origin"] == origin
     code, _, h = raw_req(base, "OPTIONS", "/add", headers={"Origin": origin})
@@ -556,3 +597,18 @@ def test_usage_with_a_tiny_budget_does_not_overflow(base, tmp_path):
     code, body, _ = req(base + "/usage")
     out = json.loads(body)
     assert code == 200 and out["budgetState"] == "over" and out["pct"] == 9999
+
+
+def test_ingest_next_command_for_an_id_starting_with_a_dash(base, tmp_path):
+    raw = {**GOOD, "videoId": "-abcdefghij"}
+    _, body, _ = req(base + "/ingest", json.dumps(raw).encode(), "POST")
+    assert json.loads(body)["next"] == "python3 -m pipeline.build -- -abcdefghij"
+
+
+def test_listed_extension_origin_accepted(base, tmp_path, monkeypatch):
+    other = "webkit-extension://00000000-0000-4000-8000-000000000000"
+    assert req(base + "/lessons", headers={"Origin": other})[0] == 403
+    monkeypatch.setattr(server.Handler, "extension_origins",
+                        server.extension_origins(environ={"YTLEARN_EXTENSION_ORIGINS": other}))
+    code, _, h = req(base + "/lessons", headers={"Origin": other})
+    assert code == 200 and h["Access-Control-Allow-Origin"] == other

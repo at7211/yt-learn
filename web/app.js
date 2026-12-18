@@ -1,7 +1,7 @@
 // yt-learn player. Sections: util, home, load, player, render subtitle,
 // render panel, review, lists, controls & keyboard, boot.
 import { cueIndexAt, flattenHits, activeHitAt, panelState, seenCount } from './timing.js';
-import { parseLessonId } from './ytid.js';
+import { parseLessonId, buildCommand } from './ytid.js';
 import { externalSite, listRowSite, listRowSourceLink, canBuildHere } from './lesson-source.js';
 import { waitForAck, shouldApplyLiveStatus } from './handshake.js';
 import { introRows } from './intro.js';
@@ -741,7 +741,7 @@ function showMalformed(id, e) {
   $('missing').hidden = false;
   $('missing').querySelector('h1').textContent = '課程檔格式錯誤：' + e.message;
   $('missing').querySelector('p').replaceChildren('影片 ', el('code', id), ' 的課程檔無法使用。可重新產課：');
-  $('missing-cmd').textContent = 'python3 -m pipeline.build ' + id;
+  $('missing-cmd').textContent = buildCommand(id);
   $('missing-capture').parentElement.hidden = true;
   initHome(false);
 }
@@ -843,7 +843,7 @@ function showMissing(id) {
   $('missing').hidden = false;
   setScreen('尚未產課', id);
   $('missing-id').textContent = id;
-  $('missing-cmd').textContent = 'python3 -m pipeline.build ' + id;
+  $('missing-cmd').textContent = buildCommand(id);
   initHome(false);
   const inPlace = () => {
     stopCard();
@@ -1611,7 +1611,8 @@ function onKey(e) {
 }
 
 // ---------------------------------------------------------------- boot
-const vid = new URLSearchParams(location.search).get('v');
+// Only a real lesson id: the "not built yet" screen prints it inside a command to paste into a terminal.
+const vid = parseLessonId(new URLSearchParams(location.search).get('v') || '');
 if (vid) {
   initControls();
   loadLesson(vid);

@@ -267,7 +267,8 @@ def test_youtube_and_foreign_origins_refused(serve):
         assert get(base, f"/notes/{VID}", {"Origin": origin})[0] == 403
         assert get(base, "/explain/0123456789abcdef", {"Origin": origin})[0] == 403
     assert f.calls == []
-    assert get(base, f"/notes/{VID}", {"Origin": "chrome-extension://abcdef"})[0] == 200
+    assert get(base, f"/notes/{VID}", {"Origin": "chrome-extension://abcdef"})[0] == 403
+    assert get(base, f"/notes/{VID}", {"Origin": sorted(server.extension_origins())[0]})[0] == 200
     assert get(base, f"/notes/{VID}", {"Origin": base})[0] == 200
 
 
